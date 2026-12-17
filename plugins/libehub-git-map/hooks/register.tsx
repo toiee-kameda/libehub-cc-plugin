@@ -1,20 +1,17 @@
 // リベハブ Git の歴史マップ
 // 会話の横のペインに、Git の記録（コミット）を線でつないだ地図として表示する。
 // 見るだけ：このペインから Git を書き換えることはしない。
-// 何かしたいときは、ボタンで「Claude への依頼文」を入力欄に入れる。
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Change, Commit, Detail, Snapshot } from '../types'
+import type { Change, Commit, Snapshot } from '../types'
 import {
   LOG_FORMAT,
   changeLabel,
   graphChunks,
-  fullDate,
   laneColor,
   parseLog,
-  parseNameStatus,
   parseStatus,
   relativeTime,
 } from './graph'
@@ -23,12 +20,8 @@ const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
 const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
-// 選択リストに入れられる上限（これを超えると画面全体が表示されなくなる）
-const MAX_OPTIONS = 64
 
 const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-1' })
-const selected = atom({ plugin: 'libehub-git-map', key: 'selected' } as const, '')
-const detail = atom({ plugin: 'libehub-git-map', key: 'detail' } as const, null as Detail | null, { shape: 'detail-1' })
 const showGuide = atom({ plugin: 'libehub-git-map', key: 'showGuide' } as const, false)
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
@@ -119,29 +112,6 @@ async function load($: EngineInterface) {
     remotes,
     loadedAt: Date.now(),
   }))
-  // 選んでいた記録が消えていたら選択を外す
-  const sel = await read($, selected)
-  if (sel && !commits.some(c => c.hash === sel)) await select($, '')
-}
-
-async function select($: EngineInterface, hash: string) {
-  await update($, selected, () => hash)
-  if (!hash) {
-    await update($, detail, () => null)
-    return
-  }
-  const [body, files] = await Promise.all([
-    git($, ['log', '-1', '--format=%B', hash]),
-    git($, ['diff-tree', '-r', '--no-commit-id', '--name-status', '--root', '-m', '--first-parent', hash]),
-  ])
-  // 待っている間に別の記録が選ばれていたら捨てる
-  if ((await read($, selected)) !== hash) return
-  await update($, detail, () => ({ hash, body: body.stdout.trim(), files: parseNameStatus(files.stdout) }))
-}
-
-async function ask($: EngineInterface, text: string) {
-  const r = await $.prompt.fill({ text })
-  await $.ui.toast(r.isFilled ? '依頼文を入力欄に入れました。内容を確かめてから送信してください。' : '入力欄に入れられませんでした。')
 }
 
 async function openPane($: EngineInterface) {
@@ -177,7 +147,7 @@ const GUIDE = `
 - **点線の丸** … まだ記録していない変更です。ファイルは保存されていますが、セーブポイントはまだ作っていません。
 
 記録にマウスを乗せると、くわしい内容が表示されます。
-このペインから Git を操作することはありません。何かしたいときは、「Claude に頼む」ボタンで依頼文を入れて送信してください。
+このペインは見るだけで、Git を操作することはありません。
 `.trim()
 
 // ---------------------------------------------------------------------------
@@ -250,11 +220,8 @@ export const register: Register = on => {
     const el = $.ui.resolve(e)
     const { Box, Text, Button } = el
     const Svg = e.surface !== 'terminal' && 'Svg' in el ? el.Svg : undefined
-    const Select = 'Select' in el ? el.Select : undefined
     const Markdown = 'Markdown' in el ? el.Markdown : undefined
     const snap = await read($, snapshot)
-    const sel = await read($, selected)
-    const info = await read($, detail)
     const guide = await read($, showGuide)
     const columns = e.props.bodyColumns || e.viewport?.columns || 80
 
@@ -284,12 +251,6 @@ export const register: Register = on => {
         <Text key="guide-box">{GUIDE.replace(/\*\*/g, '')}</Text>
       ))
 
-    const askButton = (key: string, label: string, text: string) => (
-      <Button key={key} onPress={() => void ask($, text)}>
-        {label}
-      </Button>
-    )
-
     // --- 読み込み中・Git でないフォルダ ---
     if (snap.status === 'loading') {
       return (
@@ -308,9 +269,6 @@ export const register: Register = on => {
           <Text dimColor>
             Git は、ファイルの変更を「記録（コミット）」として残しておく仕組みです。いつ・誰が・何を変えたかを後から見返したり、前の状態に戻したりできます。
           </Text>
-          <Box gap={1} flexWrap="wrap">
-            {askButton('ask-init', '💬 Git を使い始めたい', 'このフォルダで Git を使い始めたいです。Git とは何か、何をするのかを専門用語を使わずに説明してから、進めてください。')}
-          </Box>
         </Box>
       )
     }
@@ -341,22 +299,16 @@ export const register: Register = on => {
           {header}
           {statusCard}
           <Text dimColor>まだ記録（コミット）が 1 件もありません。最初の記録を作ると、ここに地図が表示されます。</Text>
-          <Box gap={1} flexWrap="wrap">
-            {askButton('ask-first', '💬 最初の記録を作って', 'いまの変更を確認して、最初の記録（コミット）を作ってください。何をするのか、先に専門用語を使わずに説明してください。')}
-          </Box>
         </Box>
       )
     }
 
     const commits: Commit[] = snap.commits
-    const picked = commits.find(c => c.hash === sel)
-    const idx = picked ? commits.indexOf(picked) : -1
-
     // --- 地図（線の描画） ---
     let graph
     if (Svg) {
       const width = Math.max(360, Math.min(1400, columns * 8 - 24))
-      const chunks = graphChunks({ commits, changes: changes.length, selected: sel, width })
+      const chunks = graphChunks({ commits, changes: changes.length, width })
       // 大きさを指定しないと、記録が多いときに全体が小さく縮んで読めなくなる。
       // 原寸の画像をすき間なく縦に並べ、ペインをスクロールして読めるようにする
       graph = (
@@ -396,97 +348,11 @@ export const register: Register = on => {
       )
     }
 
-    // --- 記録を詳しく見る ---
-    // 選択リストは、選んでいる記録の前後を切り出す（↑↓ボタンで全件をたどれる）
-    const from = Math.max(0, Math.min(idx - MAX_OPTIONS / 2, commits.length - MAX_OPTIONS))
-    const short = picked?.hash.slice(0, 7) ?? ''
-    const detailBox = (
-      <Box key="detail" flexDirection="column" gap={0.5}>
-        <Text weight="semibold">🔎 記録を詳しく見る</Text>
-        <Box gap={1} alignItems="center" flexWrap="wrap">
-          {Select && (
-            <Select
-              key="pick"
-              label="記録を選ぶ"
-              value={sel || undefined}
-              options={commits.slice(from, from + MAX_OPTIONS).map(c => ({ value: c.hash, label: `${relativeTime(c.time)}　${c.subject}` }))}
-              onSelect={(hash: string) => void select($, hash)}
-            />
-          )}
-          <Button key="newer" hotkey="k" onPress={() => void select($, commits[Math.max(0, idx - 1)]?.hash ?? '')}>
-            ↑ 新しい方へ
-          </Button>
-          <Button key="older" hotkey="j" onPress={() => void select($, commits[Math.min(commits.length - 1, idx + 1)]?.hash ?? '')}>
-            ↓ 古い方へ
-          </Button>
-          {picked && (
-            <Button key="unpick" onPress={() => void select($, '')}>
-              選択をやめる
-            </Button>
-          )}
-        </Box>
-        {picked && (
-          <Box key={`card:${picked.hash}`} flexDirection="column" borderStyle="round" borderColor="fill-accent" paddingX={1} paddingY={0.5} gap={0.5}>
-            <Text weight="semibold">{picked.subject}</Text>
-            <Text dimColor size="footnote">
-              {picked.author} ・ {fullDate(picked.time)}（{relativeTime(picked.time)}）・ 記録番号 {short}
-              {picked.parents.length > 1 ? ' ・ 合流（マージ）の記録' : ''}
-            </Text>
-            {info?.hash === picked.hash && info.body && info.body !== picked.subject && (
-              <Text dimColor>{info.body.split('\n').slice(1).join('\n').trim()}</Text>
-            )}
-            {info?.hash === picked.hash ? (
-              <Box flexDirection="column">
-                <Text size="footnote" weight="semibold">
-                  変わったファイル（{info.files.length} 件）
-                </Text>
-                {info.files.slice(0, 20).map(f => (
-                  <Text key={`f:${f.path}`} size="footnote" wrap="truncate-middle">
-                    {changeLabel(f.status)}　{f.path}
-                  </Text>
-                ))}
-                {info.files.length > 20 && <Text dimColor size="footnote">ほか {info.files.length - 20} 件</Text>}
-              </Box>
-            ) : (
-              <Text dimColor size="footnote">読み込んでいます…</Text>
-            )}
-            <Box gap={1} flexWrap="wrap">
-              {askButton('ask-explain', '💬 何が変わったか説明して', `記録 ${short}（「${picked.subject}」）で何が変わったのか、専門用語を使わずにわかりやすく説明してください。`)}
-              {askButton('ask-look', '💬 この時点を見てみたい', `記録 ${short}（「${picked.subject}」）の時点で、ファイルがどうなっていたか見てみたいです。いまの作業を壊さない安全な方法で、何をするか説明してから進めてください。`)}
-              {askButton('ask-undo', '💬 この変更を取り消したい', `記録 ${short}（「${picked.subject}」）の変更を取り消したいです。どんな方法があり、それぞれどんな影響があるかを説明してください。まだ実行はしないでください。`)}
-            </Box>
-          </Box>
-        )}
-      </Box>
-    )
-
-    // --- Claude に頼む ---
-    const askBox = (
-      <Box key="ask" flexDirection="column" gap={0.5}>
-        <Text weight="semibold">💬 Claude に頼む</Text>
-        <Text dimColor size="footnote">
-          ボタンを押すと、依頼文が入力欄に入ります（まだ送信されません）。内容を確かめてから送信してください。
-        </Text>
-        <Box gap={1} flexWrap="wrap">
-          {askButton('ask-state', 'いまの状態を説明して', 'いまの Git の状態（どのブランチにいるか、記録していない変更、ネット上との違い）を、専門用語を使わずに説明してください。')}
-          {changes.length > 0 &&
-            askButton('ask-commit', '変更を記録（コミット）して', 'まだ記録していない変更を確認して、内容がわかるメッセージを付けて記録（コミット）してください。何を記録するか先に教えてください。')}
-          {snap.ahead > 0 &&
-            askButton('ask-push', 'ネット上にアップロードして', 'まだアップロードしていない記録を、ネット上（GitHub など）にアップロード（プッシュ）してください。実行する前に、何をするか教えてください。')}
-          {snap.behind > 0 &&
-            askButton('ask-pull', 'ネット上の新しい記録を取り込んで', 'ネット上（GitHub など）にある新しい記録を取り込んで（プル）ください。実行する前に、何が起きるか説明してください。')}
-          {askButton('ask-branches', 'ブランチについて教えて', 'このフォルダにあるブランチ（作業の流れ）の一覧と、それぞれ何の作業をしているのかを、わかりやすく説明してください。')}
-        </Box>
-      </Box>
-    )
-
     return (
       <Box flexDirection="column" gap={1}>
         {header}
         {guideBox}
         {statusCard}
-        {detailBox}
-        {askBox}
         {graph}
       </Box>
     )

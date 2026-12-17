@@ -62,6 +62,9 @@ test('デスクトップでは線の図（SVG）と日本語の状態を表示�
   expect((await ui.find({ type: 'Text', text: /ブランチ「main」/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /まだ記録していない変更が 1 件/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  // 見るだけの地図：詳しく見る欄と依頼ボタンは出さない
+  expect(await ui.find({ type: 'Select' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'ask-state' })).toBeUndefined()
   await ui.unmount()
 })
 

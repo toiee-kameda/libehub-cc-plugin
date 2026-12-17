@@ -72,18 +72,6 @@ export function parseStatus(stdout: string): Change[] {
     })
 }
 
-/** git diff-tree --name-status の出力を「変更 1 件」の一覧にする */
-export function parseNameStatus(stdout: string): Change[] {
-  return stdout
-    .split('\n')
-    .filter(Boolean)
-    .map(line => {
-      const [code = 'M', ...paths] = line.split('\t')
-      return { status: code.charAt(0), path: paths[paths.length - 1] ?? '' }
-    })
-    .filter(c => c.path)
-}
-
 /** 変更の種類を日本語で */
 export function changeLabel(status: string): string {
   switch (status) {
@@ -236,8 +224,6 @@ export type GraphOptions = {
   commits: Commit[]
   /** まだ記録していない変更の件数（0 なら一番上の行を出さない） */
   changes: number
-  /** 強調する記録 */
-  selected?: string
   /** 横幅（px） */
   width: number
   now?: number
@@ -250,7 +236,7 @@ const FONT = "-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku
 
 const STYLE = `
 .card{fill:#ffffff;stroke:rgba(0,0,0,.08)}.t{fill:#1f1e1d}.m{fill:#73726c}.ring{stroke:#ffffff}.hole{fill:#ffffff}
-.bg{fill:transparent}.row:hover .bg{fill:rgba(128,128,128,.12)}.sel{fill:rgba(217,119,87,.16)}
+.bg{fill:transparent}.row:hover .bg{fill:rgba(128,128,128,.12)}
 .wip{stroke:#9a9893}
 @media (prefers-color-scheme: dark){.card{fill:#1f1e1d;stroke:rgba(255,255,255,.1)}.t{fill:#f0eee6}.m{fill:#a6a39a}.ring{stroke:#1f1e1d}.hole{fill:#1f1e1d}.wip{stroke:#8a8780}}
 `
@@ -276,7 +262,7 @@ type Part = { from: number; to: number; svg: string }
 
 /** 地図全体を部品の一覧にする */
 function draw(o: GraphOptions): { parts: Part[]; width: number; height: number } {
-  const { commits, changes, selected } = o
+  const { commits, changes } = o
   const now = o.now ?? Date.now()
   const lay = layout(commits)
   const top = changes > 0 ? 1 : 0
@@ -298,7 +284,7 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     add(
       (i + top) * ROW,
       (i + top + 1) * ROW,
-      `<g class="row"><title>${xml(tip)}</title><rect class="${c.hash === selected ? 'sel' : 'bg'}" x="0" y="${(i + top) * ROW}" width="${width}" height="${ROW}" rx="6"/></g>`,
+      `<g class="row"><title>${xml(tip)}</title><rect class="bg" x="0" y="${(i + top) * ROW}" width="${width}" height="${ROW}" rx="6"/></g>`,
     )
   })
 
@@ -370,7 +356,7 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     }
     const subject = clipText(c.subject || '（メッセージなし）', 14, width - px - 10)
     put(
-      `<text x="${px}" y="${cy - 5}" class="t" font-size="14"${c.hash === selected ? ' font-weight="700"' : ''}${isMerge ? ' opacity=".7"' : ''}>${xml(subject)}</text>`,
+      `<text x="${px}" y="${cy - 5}" class="t" font-size="14"${isMerge ? ' opacity=".7"' : ''}>${xml(subject)}</text>`,
     )
     const meta = `${isMerge ? '合流 ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)} ・ ${c.hash.slice(0, 7)}`
     put(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)

@@ -36,15 +36,10 @@ export type Snapshot =
       loadedAt: number
     }
 
-/** 選んだ記録の詳しい中身 */
-export type Detail = { hash: string; body: string; files: Change[] }
-
 declare module 'claude-code' {
   interface PluginState {
     'libehub-git-map': {
       snapshot: Shaped<Snapshot>
-      selected: string
-      detail: Shaped<Detail | null>
       showGuide: boolean
     }
   }
