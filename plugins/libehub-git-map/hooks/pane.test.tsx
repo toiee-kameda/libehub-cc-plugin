@@ -32,6 +32,10 @@ type Repo = {
   heads?: Record<string, { upstream?: string; unpushed: number }>
   /** ネット上にあるブランチ */
   remoteRefs?: string[]
+  /** リモートだけにあるコミット（`rev-list` の出力） */
+  remoteOnly?: string
+  /** `git remote` の出力（リモートの名前） */
+  remotes?: string
 }
 
 const DEFAULT_REPO: Repo = { heads: { main: { upstream: 'origin/main', unpushed: 0 } }, remoteRefs: ['origin/main'] }
@@ -50,7 +54,7 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
     case 'status':
       return ok(repo.status ?? ' M index.html\n')
     case 'remote':
-      return args[1] === 'get-url' ? ok('git@github.com:someone/site.git\n') : ok('origin\n')
+      return args[1] === 'get-url' ? ok('git@github.com:someone/site.git\n') : ok(repo.remotes ?? 'origin\n')
     case 'log':
       return ok(log + '\n')
     case 'for-each-ref':
@@ -65,6 +69,7 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
         const name = String(args.find(a => a.startsWith('refs/heads/'))).slice('refs/heads/'.length)
         return ok(`${heads[name]?.unpushed ?? 0}\n`)
       }
+      if (args[1] === '--remotes') return ok(repo.remoteOnly ?? '')
       if (args.includes('--not')) return ok(unpushed)
       return ok(`${repo.ahead ?? 0}\t${repo.behind ?? 0}\n`)
     default:
@@ -132,6 +137,27 @@ test('まだアップロードしていない記録には、リンクを出さ�
   const svgs: any[] = await ui.findAll({ type: 'Svg' })
   expect(svgs.some(k => k.props.source.includes('bbbbbbb</text>'))).toBe(true)
   expect(svgs.some(k => k.props.source.includes('aaaaaaa</text>'))).toBe(false)
+  await ui.unmount()
+})
+
+test('地図の上に凡例を出し、手元だけのコミットは青の点線、リモートだけは紫にする', async ($, on) => {
+  await setup($, on, true, undefined, 'b'.repeat(40) + '\n', { ...DEFAULT_REPO, remoteOnly: 'a'.repeat(40) + '\n' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /手元だけ（未プッシュ/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /リモートだけ（手元にない）/ }))?.text).toBeDefined()
+  const all = ((await ui.findAll({ type: 'Svg' })) as any[]).map(k => k.props.source).join('')
+  expect(all.includes('stroke="#2f6fdb" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="5 4"')).toBe(true)
+  expect(all.includes('fill="#8e4ec6" class="ring"')).toBe(true)
+  await ui.unmount()
+})
+
+test('リモートがなければ色分けせず、凡例は「いまここ」だけにする', async ($, on) => {
+  await setup($, on, true, undefined, 'b'.repeat(40) + '\n', { ...DEFAULT_REPO, remotes: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /● いまここ/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /手元だけ（未プッシュ/ })).toBeUndefined()
+  const all = ((await ui.findAll({ type: 'Svg' })) as any[]).map(k => k.props.source).join('')
+  expect(all.includes('stroke-dasharray="5 4"')).toBe(false)
   await ui.unmount()
 })
 

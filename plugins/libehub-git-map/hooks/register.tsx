@@ -7,13 +7,14 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { BranchSync, Change, Commit, Snapshot } from '../types'
 import {
+  COLORS,
   LOG_FORMAT,
   changeLabel,
   githubUrl,
   graphChunks,
-  laneColor,
   parseLog,
   parseStatus,
+  placeOf,
   relativeTime,
 } from './graph'
 import { branchLine, otherBranches, signalOf } from './signal'
@@ -27,7 +28,7 @@ const MAX_BRANCHES = 50
 // 行の右に置くリンク（「a541af1 ↗」のようなコミット ID）のぶんの幅（px）
 const LINK_WIDTH = 80
 
-const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-3' })
+const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-4' })
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
 let running: Promise<void> | null = null
@@ -122,12 +123,28 @@ async function load($: EngineInterface) {
     break
   }
 
+  // 色分けのため、手元だけ・リモートだけにあるコミットを調べる。
+  // リモートがなければ比べる相手がないので、色は分けない。
+  // 保存するのは、地図に出すコミットの分だけにする
+  const shown = new Set(commits.map(c => c.hash))
+  const only = async (args: string[]) => {
+    if (remotes.length === 0) return []
+    const out = await git($, ['rev-list', ...args])
+    return out.exitCode === 0 ? lines(out.stdout).filter(h => shown.has(h)) : []
+  }
+  const [localOnly, remoteOnly] = await Promise.all([
+    only(['--exclude=refs/stash', '--all', '--not', '--remotes']),
+    only(['--remotes', '--not', '--branches', 'HEAD']),
+  ])
+
   const { unpushedTotal, branches } = await branchSync($, remotes)
 
   await update($, snapshot, (): Snapshot => ({
     status: 'ok',
     webUrl,
     unpushed,
+    localOnly,
+    remoteOnly,
     unpushedTotal,
     branches,
     branch,
@@ -361,6 +378,18 @@ export const register: Register = on => {
     }
 
     const commits: Commit[] = snap.commits
+    const localOnly = new Set(snap.localOnly)
+    const remoteOnly = new Set(snap.remoteOnly)
+    // 色の意味（地図の上に出す）。リモートがなければ色分けしないので「いまここ」だけ
+    const legend = (
+      <Box key="legend" gap={2} flexWrap="wrap">
+        {snap.remotes.length > 0 && <Text color={COLORS.local}>● 手元だけ（未プッシュ・点線）</Text>}
+        {snap.remotes.length > 0 && <Text color={COLORS.remote}>● リモートだけ（手元にない）</Text>}
+        {snap.remotes.length > 0 && <Text color={COLORS.both}>● 両方にある</Text>}
+        <Text color={COLORS.here}>● いまここ</Text>
+      </Box>
+    )
+
     // --- 地図（線の描画） ---
     let graph
     if (Svg) {
@@ -371,7 +400,7 @@ export const register: Register = on => {
       // リンクを置くときは 1 行ずつの画像にして、横にリンクを並べる
       // リンクを出すコミットは、図の中の ID を省く（同じ ID が 2 回並ばないように）
       const linked = new Set(webUrl ? commits.filter(c => !unpushed.has(c.hash)).map(c => c.hash) : [])
-      const chunks = graphChunks({ commits, changes: changes.length, width, linked }, webUrl ? 1 : undefined)
+      const chunks = graphChunks({ commits, changes: changes.length, width, linked, localOnly, remoteOnly }, webUrl ? 1 : undefined)
       // 未コミットの変更の行には、対応するコミットがない
       const top = changes.length > 0 ? 1 : 0
       // 大きさを指定しないと、コミットが多いときに全体が小さく縮んで読めなくなる。
@@ -408,7 +437,7 @@ export const register: Register = on => {
           <Text dimColor>（線の図は Claude Desktop アプリで表示されます。ここでは一覧だけを表示します）</Text>
           {commits.slice(0, Math.max(5, (e.viewport?.rows ?? 30) - 14)).map(c => (
             <Text key={c.hash} wrap="truncate-end">
-              <Text color={laneColor(0)}>● </Text>
+              <Text color={COLORS[placeOf(c.hash, localOnly, remoteOnly)]}>● </Text>
               {c.refs.map(r =>
                 r.kind === 'branch' ? `[${r.isHead ? '📍' : ''}${r.name}] ` : r.kind === 'tag' ? `[🏷${r.name}] ` : r.kind === 'detached' ? '[📍いまここ] ' : '',
               )}
@@ -427,6 +456,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         {header}
         {statusCard}
+        {legend}
         {graph}
       </Box>
     )

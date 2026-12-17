@@ -7,9 +7,18 @@ import type { Change, Commit, Ref } from '../types'
 // 色
 // ---------------------------------------------------------------------------
 
-/** 線（ブランチ）ごとの色。明るい背景でも暗い背景でも見分けやすいもの */
-export const LANE_COLORS = ['#2f80ed', '#e2468f', '#27ae60', '#f2994a', '#9b51e0', '#eb5757', '#00a3a3', '#b58b00']
-export const laneColor = (lane: number) => LANE_COLORS[lane % LANE_COLORS.length]!
+/**
+ * 色は「そのコミットがどこにあるか」だけを表す。ブランチは線の位置と名前で見分ける。
+ * here（いまここ）のオレンジは、ほかのことには使わない
+ */
+export const COLORS = { local: '#2f6fdb', remote: '#8e4ec6', both: '#8a8880', here: '#e8590c' } as const
+
+/** コミットがある場所：手元だけ（未プッシュ）・リモートだけ（未プル）・両方 */
+export type Place = 'local' | 'remote' | 'both'
+
+export function placeOf(hash: string, localOnly?: ReadonlySet<string>, remoteOnly?: ReadonlySet<string>): Place {
+  return localOnly?.has(hash) ? 'local' : remoteOnly?.has(hash) ? 'remote' : 'both'
+}
 
 // ---------------------------------------------------------------------------
 // git log の読み取り
@@ -257,6 +266,10 @@ export type GraphOptions = {
   width: number
   /** 横にリンクで ID を出すコミット。図の中の ID は省く */
   linked?: ReadonlySet<string>
+  /** 手元だけにあるコミット（未プッシュ） */
+  localOnly?: ReadonlySet<string>
+  /** リモートだけにあるコミット（未プル） */
+  remoteOnly?: ReadonlySet<string>
   now?: number
 }
 
@@ -268,22 +281,26 @@ const FONT = "-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku
 const STYLE = `
 .card{fill:#ffffff;stroke:rgba(0,0,0,.08)}.t{fill:#1f1e1d}.m{fill:#73726c}.ring{stroke:#ffffff}.hole{fill:#ffffff}
 .bg{fill:transparent}.row:hover .bg{fill:rgba(128,128,128,.12)}
-.wip{stroke:#9a9893}
-@media (prefers-color-scheme: dark){.card{fill:#1f1e1d;stroke:rgba(255,255,255,.1)}.t{fill:#f0eee6}.m{fill:#a6a39a}.ring{stroke:#1f1e1d}.hole{fill:#1f1e1d}.wip{stroke:#8a8780}}
+.wip{stroke:${COLORS.local}}.rt{fill:${COLORS.remote}}
+@media (prefers-color-scheme: dark){.card{fill:#1f1e1d;stroke:rgba(255,255,255,.1)}.t{fill:#f0eee6}.m{fill:#a6a39a}.ring{stroke:#1f1e1d}.hole{fill:#1f1e1d}.rt{fill:#c39be6}}
 `
 
-type Pill = { text: string; fill: string; color: string; stroke?: string }
+type Pill = { text: string; fill: string; color: string; stroke?: string; cls?: string }
 
 // SVG は画像として描かれるため、カラー絵文字は表示されないことがある。
 // ラベルには絵文字を使わず、☁ ◆ ● のような記号だけを使う。
-function pillsOf(c: Commit, color: string): Pill[] {
+function pillsOf(c: Commit): Pill[] {
   const out: Pill[] = []
   const here = c.refs.some(r => r.kind === 'detached' || (r.kind === 'branch' && r.isHead))
-  if (here) out.push({ text: '● いまここ', fill: '#d97757', color: '#ffffff' })
+  if (here) out.push({ text: '● いまここ', fill: COLORS.here, color: '#ffffff' })
+  // 手元の名前は青の塗り、リモートの名前は紫の枠
+  const remote = (text: string): Pill => ({ text, fill: 'none', color: COLORS.remote, stroke: COLORS.remote, cls: 'rt' })
   for (const r of c.refs) {
-    if (r.kind === 'branch') out.push({ text: `${r.name}${r.onRemote ? ' ☁' : ''}`, fill: color, color: '#ffffff' })
-    else if (r.kind === 'remote') out.push({ text: `☁ ${r.name}`, fill: 'none', color, stroke: color })
-    else if (r.kind === 'tag') out.push({ text: `◆ ${r.name}`, fill: '#f2c94c', color: '#3d2f00' })
+    if (r.kind === 'branch') {
+      out.push({ text: r.name, fill: COLORS.local, color: '#ffffff' })
+      if (r.onRemote) out.push(remote('☁'))
+    } else if (r.kind === 'remote') out.push(remote(`☁ ${r.name}`))
+    else if (r.kind === 'tag') out.push({ text: `◆ ${r.name}`, fill: 'none', color: COLORS.both, stroke: COLORS.both })
   }
   return out
 }
@@ -309,7 +326,9 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
   const add = (from: number, to: number, svg: string) => parts.push({ from, to, svg })
   add(0, height, `<rect class="card" x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10"/>`)
 
-  // 線
+  const places = commits.map(c => placeOf(c.hash, o.localOnly, o.remoteOnly))
+
+  // 線（色と点線は、線の上側のコミットがある場所に合わせる）
   for (const e of lay.edges) {
     const x1 = x(e.fromCol)
     const y1 = y(e.fromRow)
@@ -329,7 +348,7 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
       if (end > cy) d += `L${xl} ${end}`
       if (xl !== x2) d += `C${xl} ${y2 - ROW * 0.4} ${x2} ${y2 - ROW * 0.6} ${x2} ${y2}`
     }
-    add(y1, y2, `<path d="${d}" fill="none" stroke="${laneColor(e.lane)}" stroke-width="2.5" stroke-linecap="round"/>`)
+    add(y1, y2, `<path d="${d}" fill="none" stroke="${COLORS[places[e.fromRow]!]}" stroke-width="2.5" stroke-linecap="round"${places[e.fromRow] === 'local' ? ' stroke-dasharray="5 4"' : ''}/>`)
   }
 
   // 未コミットの変更（一番上の点線）
@@ -348,14 +367,14 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
   // 点と文字
   commits.forEach((c, i) => {
     const col = lay.cols[i]!
-    const color = laneColor(col)
+    const color = COLORS[places[i]!]
     const cx = x(col)
     const cy = y(i)
     const isMerge = c.parents.length > 1
     const isHead = i === head
     // この記録の点と文字は、自分の行の中に収まる
     const put = (svg: string) => add((i + top) * ROW, (i + top + 1) * ROW, svg)
-    if (isHead) put(`<circle cx="${cx}" cy="${cy}" r="10" fill="${color}" opacity=".22"/>`)
+    if (isHead) put(`<circle cx="${cx}" cy="${cy}" r="10" fill="none" stroke="${COLORS.here}" stroke-width="3"/>`)
     put(
       isMerge
         ? `<circle cx="${cx}" cy="${cy}" r="5" class="hole" stroke="${color}" stroke-width="2.5"/>`
@@ -365,14 +384,14 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     // 目印（ブランチ名・タグ）
     let px = textX
     const pillY = cy - 19
-    for (const p of pillsOf(c, color)) {
+    for (const p of pillsOf(c)) {
       const label = clipText(p.text, 11, 160)
       const w = textWidth(label, 11) + 12
       if (px + w > width - 80) break
       put(
         `<rect x="${px}" y="${pillY}" width="${w}" height="17" rx="8.5" fill="${p.fill}"${p.stroke ? ` stroke="${p.stroke}" stroke-width="1.2"` : ''}/>`,
       )
-      put(`<text x="${px + 6}" y="${pillY + 12.5}" font-size="11" font-weight="600" fill="${p.color}">${xml(label)}</text>`)
+      put(`<text x="${px + 6}" y="${pillY + 12.5}" font-size="11" font-weight="600" ${p.cls ? `class="${p.cls}"` : `fill="${p.color}"`}>${xml(label)}</text>`)
       px += w + 4
     }
     const subject = clipText(c.subject || '（メッセージなし）', 14, width - px - 10)

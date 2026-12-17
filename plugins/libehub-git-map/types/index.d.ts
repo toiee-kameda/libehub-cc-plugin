@@ -50,6 +50,10 @@ export type Snapshot =
       webUrl: string | null
       /** まだ GitHub にアップロードしていない記録（コミットのページがない） */
       unpushed: string[]
+      /** 手元だけにあるコミット（どのリモートにもない） */
+      localOnly: string[]
+      /** リモートだけにあるコミット（手元のブランチにない） */
+      remoteOnly: string[]
       /** ネット上のどこにもない記録の数（すべてのブランチをまとめて、重複なし） */
       unpushedTotal: number
       /** まだアップロードしていない記録があるブランチ（いまいるブランチも含む） */
