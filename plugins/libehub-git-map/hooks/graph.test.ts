@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Commit } from '../types'
-import { SVG_LIMIT, graphChunks, graphSvg, layout, parseLog, parseRefs, parseStatus, relativeTime, xml } from './graph'
+import { SVG_LIMIT, githubUrl, graphChunks, graphSvg, layout, parseLog, parseRefs, parseStatus, relativeTime, xml } from './graph'
 
-const c = (hash: string, parents: string[], subject = ''): Commit => ({ hash, parents, refs: [], author: 'テスト', time: 0, subject })
+const c = (hash: string, parents: string[], subject = ''): Commit => ({ hash, parents, refs: [], author: 'テスト', time: 0, subject, body: '' })
 
 test('一本道の記録は 1 本の線に並ぶ', () => {
   const lay = layout([c('c', ['b']), c('b', ['a']), c('a', [])])
@@ -44,7 +44,7 @@ test('一時退避（stash）の目印は表示しない', () => {
 
 test('git log の 1 行を記録に読み取る', () => {
   const [one] = parseLog('abc\x1fdef ghi\x1f\x1f山田\x1f1700000000\x1fトップページを修正', [])
-  expect(one).toEqual({ hash: 'abc', parents: ['def', 'ghi'], refs: [], author: '山田', time: 1700000000, subject: 'トップページを修正' })
+  expect(one).toEqual({ hash: 'abc', parents: ['def', 'ghi'], refs: [], author: '山田', time: 1700000000, subject: 'トップページを修正', body: '' })
 })
 
 test('まだ記録していない変更を読み取る', () => {
@@ -81,4 +81,25 @@ test('記録が多くても SVG の長さ制限に収まる', () => {
   // 分けても、全部の記録がどこかの画像に入っている
   const all = chunks.map(k => k.svg).join('')
   expect(many.every(m => all.includes(m.hash.slice(0, 7)))).toBe(true)
+})
+
+test('本文に改行があるコミットも 1 件として読み取る', () => {
+  const log = 'a\x1f\x1f\x1f山田\x1f1\x1f件名\x1f1行目\n2行目\n\x1e\nb\x1f\x1f\x1f山田\x1f1\x1f次\x1f\x1e\n'
+  expect(parseLog(log, []).map(x => [x.hash, x.body])).toEqual([['a', '1行目\n2行目'], ['b', '']])
+})
+
+test('本文が長いコミットが並んでも、画像は長さ制限に収まる', () => {
+  const many = Array.from({ length: 120 }, (_, i) => ({ ...c(`h${i}`, i < 119 ? [`h${i + 1}`] : [], '件名'), body: '&"<>あ'.repeat(600) }))
+  for (const rows of [1, 20]) {
+    expect(graphChunks({ commits: many, changes: 1, width: 900 }, rows).every(k => k.svg.length <= SVG_LIMIT)).toBe(true)
+  }
+})
+
+test('GitHub のリモート URL からページの URL を作り、認証情報は残さない', () => {
+  const page = 'https://github.com/o/r.js'
+  expect(githubUrl('git@github.com:o/r.js.git\n')).toBe(page)
+  expect(githubUrl('https://user:token@github.com/o/r.js')).toBe(page)
+  expect(githubUrl('ssh://git@github.com/o/r.js.git')).toBe(page)
+  expect(githubUrl('https://gitlab.com/o/r.git')).toBe(null)
+  expect(githubUrl('https://example.com/github.com/o/r')).toBe(null)
 })

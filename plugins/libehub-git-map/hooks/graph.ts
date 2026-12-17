@@ -15,8 +15,8 @@ export const laneColor = (lane: number) => LANE_COLORS[lane % LANE_COLORS.length
 // git log の読み取り
 // ---------------------------------------------------------------------------
 
-/** git log に渡す書式。区切りは表示されない制御文字（0x1f） */
-export const LOG_FORMAT = '%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s'
+/** git log に渡す書式。項目の区切りは 0x1f、記録の区切りは 0x1e（本文には改行があるため） */
+export const LOG_FORMAT = '%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1f%b%x1e'
 
 /** %D（例: "HEAD -> main, origin/main, tag: v1.0"）を目印の一覧にする */
 export function parseRefs(decoration: string, remotes: string[]): Ref[] {
@@ -44,17 +44,19 @@ export function parseRefs(decoration: string, remotes: string[]): Ref[] {
 
 export function parseLog(stdout: string, remotes: string[]): Commit[] {
   return stdout
-    .split('\n')
+    .split('\x1e')
+    .map(record => record.replace(/^\n+/, ''))
     .filter(Boolean)
-    .map(line => {
-      const [hash = '', parents = '', deco = '', author = '', time = '0', ...rest] = line.split('\x1f')
+    .map(record => {
+      const [hash = '', parents = '', deco = '', author = '', time = '0', subject = '', ...body] = record.split('\x1f')
       return {
         hash,
         parents: parents.split(' ').filter(Boolean),
         refs: parseRefs(deco, remotes),
         author,
         time: Number(time) || 0,
-        subject: rest.join(' '),
+        subject,
+        body: body.join(' ').trim(),
       }
     })
 }
@@ -70,6 +72,33 @@ export function parseStatus(stdout: string): Change[] {
       const status = code === '??' ? 'A' : code.includes('D') ? 'D' : code.includes('R') ? 'R' : code.includes('A') ? 'A' : 'M'
       return { status, path: path.includes(' -> ') ? path.split(' -> ')[1]! : path }
     })
+}
+
+/**
+ * リモートの URL から GitHub のページの URL を作る。GitHub でなければ null。
+ * URL に含まれるユーザー名やトークンは、結果に残さない。
+ */
+export function githubUrl(remote: string): string | null {
+  const m = /^(?:git@github\.com:|(?:https?|ssh|git):\/\/(?:[^/@]+@)?github\.com(?::\d+)?\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remote.trim())
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null
+}
+
+/**
+ * ツールチップに出すメッセージの上限（SVG に入れた後の文字数）。
+ * 20 行ぶんを 1 枚の画像にしても SVG_LIMIT を超えない長さにする
+ */
+const TIP_LIMIT = 4000
+
+/** 長すぎるメッセージを、文字の途中で壊さずに切る */
+function clipTip(message: string): string {
+  let out = ''
+  let size = 0
+  for (const ch of message) {
+    size += xml(ch).length
+    if (size > TIP_LIMIT) return `${out}…`
+    out += ch
+  }
+  return out
 }
 
 /** 変更の種類を日本語で */
@@ -278,16 +307,6 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
   const add = (from: number, to: number, svg: string) => parts.push({ from, to, svg })
   add(0, height, `<rect class="card" x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10"/>`)
 
-  // 行の背景（選択・ホバー）とツールチップ
-  commits.forEach((c, i) => {
-    const tip = `${c.subject}\n${c.author} ・ ${fullDate(c.time)}\n記録番号: ${c.hash.slice(0, 7)}`
-    add(
-      (i + top) * ROW,
-      (i + top + 1) * ROW,
-      `<g class="row"><title>${xml(tip)}</title><rect class="bg" x="0" y="${(i + top) * ROW}" width="${width}" height="${ROW}" rx="6"/></g>`,
-    )
-  })
-
   // 線
   for (const e of lay.edges) {
     const x1 = x(e.fromCol)
@@ -362,6 +381,17 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     put(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)
   })
 
+  // ホバーの色とツールチップ。文字や点の上でも出るように、一番手前に重ねる
+  commits.forEach((c, i) => {
+    const message = c.body ? `${c.subject}\n\n${c.body}` : c.subject
+    const tip = `${clipTip(message)}\n\n${c.author} ・ ${fullDate(c.time)}\n記録番号: ${c.hash.slice(0, 7)}`
+    add(
+      (i + top) * ROW,
+      (i + top + 1) * ROW,
+      `<g class="row"><title>${xml(tip)}</title><rect class="bg" x="0" y="${(i + top) * ROW}" width="${width}" height="${ROW}" rx="6"/></g>`,
+    )
+  })
+
   return { parts, width, height }
 }
 
@@ -383,10 +413,16 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
 /** 1 枚の画像にまとめる行数。画面側には画像の高さ（4096px）と長さ（SVG_LIMIT）の上限がある */
 export const CHUNK_ROWS = 20
 
-/** 地図を上から順に何枚かの SVG に分ける。すき間なく縦に並べると 1 枚の図になる */
-export function graphChunks(o: GraphOptions): { svg: string; width: number; height: number }[] {
+/** 1 行の高さ（px） */
+export const ROW_HEIGHT = ROW
+
+/**
+ * 地図を上から順に何枚かの SVG に分ける。すき間なく縦に並べると 1 枚の図になる。
+ * rows を 1 にすると、行の横にリンクを置けるように 1 行ずつに分かれる
+ */
+export function graphChunks(o: GraphOptions, rows = CHUNK_ROWS): { svg: string; width: number; height: number }[] {
   const { parts, width, height } = draw(o)
-  const step = CHUNK_ROWS * ROW
+  const step = rows * ROW
   return Array.from({ length: Math.ceil(height / step) }, (_, i) => {
     const h = Math.min(step, height - i * step)
     return { svg: toSvg(parts, width, i * step, h), width, height: h }

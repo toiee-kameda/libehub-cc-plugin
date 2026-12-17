@@ -9,6 +9,7 @@ import type { Change, Commit, Snapshot } from '../types'
 import {
   LOG_FORMAT,
   changeLabel,
+  githubUrl,
   graphChunks,
   laneColor,
   parseLog,
@@ -20,8 +21,10 @@ const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
 const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
+// 行の右に置く「GitHub ↗」のぶんの幅（px）
+const LINK_WIDTH = 80
 
-const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-1' })
+const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-2' })
 const showGuide = atom({ plugin: 'libehub-git-map', key: 'showGuide' } as const, false)
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
@@ -101,8 +104,26 @@ async function load($: EngineInterface) {
   }
 
   const commits = parseLog(log.stdout, remotes)
+  // 出力が長すぎて途中で切れたときは、読みかけの最後の 1 件を捨てる
+  if (log.isStdoutTruncated) commits.pop()
+  // GitHub とつながっていれば、記録のページを開けるようにする
+  let webUrl: string | null = null
+  let unpushed: string[] = []
+  for (const name of [...remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin'))) {
+    const url = await git($, ['remote', 'get-url', name])
+    webUrl = url.exitCode === 0 ? githubUrl(url.stdout) : null
+    if (!webUrl) continue
+    const local = await git($, ['rev-list', '--exclude=refs/stash', '--all', '--not', `--remotes=${name}`])
+    // 調べられなかったときは、開けないページへのリンクを出さないようにする
+    if (local.exitCode === 0) unpushed = lines(local.stdout)
+    else webUrl = null
+    break
+  }
+
   await update($, snapshot, (): Snapshot => ({
     status: 'ok',
+    webUrl,
+    unpushed,
     branch,
     commits,
     changes,
@@ -146,7 +167,7 @@ const GUIDE = `
 - **◆ 黄色のラベル** … 「タグ」。「v1.0」のように、大事な記録に付けた名札です。
 - **点線の丸** … まだ記録していない変更です。ファイルは保存されていますが、セーブポイントはまだ作っていません。
 
-記録にマウスを乗せると、くわしい内容が表示されます。
+記録にマウスを乗せると、コミットメッセージの全文が表示されます。行の右の **GitHub ↗** を押すと、その記録のページが開きます（アップロード済みの記録だけ）。
 このペインは見るだけで、Git を操作することはありません。
 `.trim()
 
@@ -218,7 +239,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const el = $.ui.resolve(e)
-    const { Box, Text, Button } = el
+    const { Box, Text, Button, Link } = el
     const Svg = e.surface !== 'terminal' && 'Svg' in el ? el.Svg : undefined
     const Markdown = 'Markdown' in el ? el.Markdown : undefined
     const snap = await read($, snapshot)
@@ -307,22 +328,38 @@ export const register: Register = on => {
     // --- 地図（線の描画） ---
     let graph
     if (Svg) {
-      const width = Math.max(360, Math.min(1400, columns * 8 - 24))
-      const chunks = graphChunks({ commits, changes: changes.length, width })
+      const webUrl = snap.webUrl
+      const unpushed = new Set(snap.unpushed)
+      // GitHub のリンクを置くときは、その列のぶん図を細くする
+      const width = Math.max(360, Math.min(1400, columns * 8 - 24 - (webUrl ? LINK_WIDTH : 0)))
+      // リンクを置くときは 1 行ずつの画像にして、横にリンクを並べる
+      const chunks = graphChunks({ commits, changes: changes.length, width }, webUrl ? 1 : undefined)
+      // まだ記録していない変更の行には、対応する記録がない
+      const top = changes.length > 0 ? 1 : 0
       // 大きさを指定しないと、記録が多いときに全体が小さく縮んで読めなくなる。
       // 原寸の画像をすき間なく縦に並べ、ペインをスクロールして読めるようにする
       graph = (
         <Box key="graph" flexDirection="column">
-          {chunks.map((k, i) => (
-            <Svg
-              key={`graph:${i}`}
-              source={k.svg}
-              width={k.width}
-              height={k.height}
-              alt={i === 0 ? `Git の記録 ${commits.length} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」` : `図の続き（${i + 1}）`}
-              isInteractive
-            />
-          ))}
+          {chunks.map((k, i) => {
+            const c = webUrl ? commits[i - top] : undefined
+            const image = (
+              <Svg
+                key={`graph:${i}`}
+                source={k.svg}
+                width={k.width}
+                height={k.height}
+                alt={i === 0 ? `Git の記録 ${commits.length} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」` : (c?.subject ?? `図の続き（${i + 1}）`)}
+                isInteractive
+              />
+            )
+            if (!webUrl) return image
+            return (
+              <Box key={`row:${i}`} gap={1} alignItems="center">
+                {image}
+                {c && !unpushed.has(c.hash) && <Link href={`${webUrl}/commit/${c.hash}`} label="GitHub ↗" />}
+              </Box>
+            )
+          })}
           {commits.length >= MAX_COMMITS && <Text dimColor size="caption">新しい順に {MAX_COMMITS} 件を表示しています</Text>}
         </Box>
       )

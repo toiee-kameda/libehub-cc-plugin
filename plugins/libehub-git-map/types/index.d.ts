@@ -14,6 +14,8 @@ export type Commit = {
   /** UNIX 秒 */
   time: number
   subject: string
+  /** コミットメッセージの 2 行目以降（本文） */
+  body: string
 }
 
 /** まだ記録していない変更 1 件 */
@@ -33,6 +35,10 @@ export type Snapshot =
       ahead: number
       behind: number
       remotes: string[]
+      /** GitHub のリポジトリのページ。GitHub とつながっていなければ null */
+      webUrl: string | null
+      /** まだ GitHub にアップロードしていない記録（コミットのページがない） */
+      unpushed: string[]
       loadedAt: number
     }
 

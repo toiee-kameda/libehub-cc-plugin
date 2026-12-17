@@ -15,14 +15,14 @@ const PANE = {
 } as const
 
 const LOG = [
-  ['b'.repeat(40), 'a'.repeat(40), 'HEAD -> main, origin/main', '山田', '1700000000', 'トップページを修正'],
-  ['a'.repeat(40), '', '', '山田', '1699000000', '最初の記録'],
+  ['b'.repeat(40), 'a'.repeat(40), 'HEAD -> main, origin/main', '山田', '1700000000', 'トップページを修正', '本文の 1 行目\n<a href="x">記号</a> もそのまま'],
+  ['a'.repeat(40), '', '', '山田', '1699000000', '最初の記録', ''],
 ]
   .map(f => f.join('\x1f'))
-  .join('\n')
+  .join('\x1e\n') + '\x1e'
 
 /** git の各コマンドに、それらしい出力を返す */
-function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG) {
+function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed = '') {
   const args = argv.slice(5) // git -c ... -c ... を除く
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
   if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
@@ -34,22 +34,22 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG) {
     case 'status':
       return ok(' M index.html\n')
     case 'remote':
-      return ok('origin\n')
+      return args[1] === 'get-url' ? ok('git@github.com:someone/site.git\n') : ok('origin\n')
     case 'log':
       return ok(log + '\n')
     case 'rev-list':
-      return ok('0\t0\n')
+      return ok(args.includes('--not') ? unpushed : '0\t0\n')
     default:
       return ok('')
   }
 }
 
-async function setup($: any, on: any, isRepo: boolean, log?: string) {
+async function setup($: any, on: any, isRepo: boolean, log?: string, unpushed?: string) {
   on('command.register', () => ({ value: { command: 'git-map' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log))
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log, unpushed))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'git-map', args: '' })
   // 読み込みが終わるのを少し待つ
@@ -71,13 +71,31 @@ test('デスクトップでは線の図（SVG）と日本語の状態を表示�
 test('記録が多くても、地図は縮めずに原寸の大きさで表示する', async ($, on) => {
   const long = Array.from({ length: 100 }, (_, i) =>
     [`c${i}`, i < 99 ? `c${i + 1}` : '', i === 0 ? 'HEAD -> main' : '', '山田', String(1700000000 - i), `記録 ${i}`].join('\x1f'),
-  ).join('\n')
+  ).join('\x1e\n')
   await setup($, on, true, long)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const svgs: any[] = await ui.findAll({ type: 'Svg' })
   // 100 件 + まだ記録していない変更の 1 行 = 101 行 × 44px
   expect(svgs.reduce((sum, k) => sum + k.props.height, 0)).toBe(101 * 44)
   expect(svgs.every(k => k.props.width > 0 && k.props.height <= 4096)).toBe(true)
+  await ui.unmount()
+})
+
+test('GitHub とつながっていれば、行ごとに記録のページへのリンクを出し、本文はツールチップに入れる', async ($, on) => {
+  await setup($, on, true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const links: any[] = await ui.findAll({ type: 'Link' })
+  expect(links.map(l => l.props.href)).toEqual(['b', 'a'].map(h => `https://github.com/someone/site/commit/${h.repeat(40)}`))
+  const svgs: any[] = await ui.findAll({ type: 'Svg' })
+  expect(svgs.some(k => k.props.source.includes('本文の 1 行目'))).toBe(true)
+  await ui.unmount()
+})
+
+test('まだアップロードしていない記録には、リンクを出さない', async ($, on) => {
+  await setup($, on, true, undefined, 'b'.repeat(40) + '\n')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const links: any[] = await ui.findAll({ type: 'Link' })
+  expect(links.map(l => l.props.href)).toEqual([`https://github.com/someone/site/commit/${'a'.repeat(40)}`])
   await ui.unmount()
 })
 
