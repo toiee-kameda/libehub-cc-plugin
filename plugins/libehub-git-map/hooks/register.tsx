@@ -29,8 +29,9 @@ const selected = atom({ plugin: 'libehub-git-map', key: 'selected' } as const, '
 const detail = atom({ plugin: 'libehub-git-map', key: 'detail' } as const, null as Detail | null, { shape: 'detail-1' })
 const showGuide = atom({ plugin: 'libehub-git-map', key: 'showGuide' } as const, false)
 
-// ペインを開いたあとだけ、Claude の作業に合わせて自動で更新する
-let paneOpened = false
+// 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
+let running: Promise<void> | null = null
+let again = false
 
 // ---------------------------------------------------------------------------
 // git の実行（読み取りだけ）
@@ -49,7 +50,24 @@ async function git($: EngineInterface, args: string[]) {
 
 const lines = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean)
 
-async function refresh($: EngineInterface) {
+function refresh($: EngineInterface): Promise<void> {
+  if (running) {
+    again = true
+    return running
+  }
+  running = load($)
+    .catch(() => {})
+    .finally(() => {
+      running = null
+      if (again) {
+        again = false
+        void refresh($)
+      }
+    })
+  return running
+}
+
+async function load($: EngineInterface) {
   const inside = await git($, ['rev-parse', '--is-inside-work-tree'])
   if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
     const noGit = inside.exitCode === 127
@@ -125,7 +143,6 @@ async function ask($: EngineInterface, text: string) {
 }
 
 async function openPane($: EngineInterface) {
-  paneOpened = true
   const opened = await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
   refresh($).catch(() => {})
   return opened
@@ -168,6 +185,8 @@ const GUIDE = `
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'git-map', description: 'Git の歴史を線の地図で表示します（見るだけ）' })
+    // プロンプト上部の帯に状態を出すため、最初に一度読んでおく
+    void refresh($)
     return next(e)
   })
 
@@ -179,7 +198,6 @@ export const register: Register = on => {
   // Claude が git やファイルを触ったら、地図を自動で最新にする
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    if (!paneOpened) return ran
     const touches =
       (e.tool === 'Bash' && /\bgit\b/.test(String((e as { command?: unknown }).command ?? ''))) ||
       e.tool === 'Edit' ||
@@ -187,6 +205,29 @@ export const register: Register = on => {
       e.tool === 'NotebookEdit'
     if (touches) refresh($).catch(() => {})
     return ran
+  })
+
+  // プロンプトの上の帯：いまの状態をひとこと＋地図を開くボタン
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const snap = await read($, snapshot)
+    // Git で管理していないフォルダでは何も出さない（アンケートが出ているときも譲る）
+    if (e.props.hasSurvey || snap.status === 'loading' || snap.status === 'not-repo') return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const where = snap.branch ? `ブランチ「${snap.branch}」` : 'ブランチの外'
+    const n = snap.changes.length
+    const notes = [n > 0 ? `まだ記録していない変更 ${n} 件` : '変更はすべて記録済み']
+    if (snap.status === 'ok' && snap.ahead > 0) notes.push(`未アップロード ${snap.ahead} 件`)
+    if (snap.status === 'ok' && snap.behind > 0) notes.push(`ネット上に新しい記録 ${snap.behind} 件`)
+    return (
+      <Box gap={1} alignItems="center" justifyContent="space-between">
+        <Text dimColor wrap="truncate-end">
+          🗺 {where} ・ {notes.join(' ・ ')}
+        </Text>
+        <Button key="open-map" hotkey="g" onPress={() => void openPane($)}>
+          Git の歴史マップを開く
+        </Button>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

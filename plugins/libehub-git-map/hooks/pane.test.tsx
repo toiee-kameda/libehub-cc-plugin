@@ -79,3 +79,33 @@ test('Git でないフォルダでは、やさしい説明を出す', async ($, 
   expect((await ui.find({ type: 'Text', text: /まだ Git で管理されていません/ }))?.text).toBeDefined()
   await ui.unmount()
 })
+
+const BAND = {
+  plugin: 'libehub-git-map',
+  component: 'AbovePrompt',
+  requestId: 'above-prompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 10,
+    bodyColumns: 80,
+    scroll: { offset: 0, bodyRows: 10 },
+    view: {},
+  },
+} as const
+
+test('プロンプトの上に、状態とマップを開くボタンを出す', async ($, on) => {
+  await setup($, on, true)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /ブランチ「main」.*まだ記録していない変更 1 件/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'open-map' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Git でないフォルダでは、帯に何も出さない', async ($, on) => {
+  await setup($, on, false)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'open-map' })).toBeUndefined()
+  await ui.unmount()
+})
