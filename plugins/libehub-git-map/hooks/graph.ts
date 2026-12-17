@@ -251,7 +251,7 @@ export const SVG_LIMIT = 131072
 
 export type GraphOptions = {
   commits: Commit[]
-  /** まだ記録していない変更の件数（0 なら一番上の行を出さない） */
+  /** 未コミットの変更の件数（0 なら一番上の行を出さない） */
   changes: number
   /** 横幅（px） */
   width: number
@@ -330,7 +330,7 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     add(y1, y2, `<path d="${d}" fill="none" stroke="${laneColor(e.lane)}" stroke-width="2.5" stroke-linecap="round"/>`)
   }
 
-  // まだ記録していない変更（一番上の点線）
+  // 未コミットの変更（一番上の点線）
   const head = commits.findIndex(c => c.refs.some(r => (r.kind === 'branch' && r.isHead) || r.kind === 'detached'))
   if (top) {
     const col = head >= 0 ? lay.cols[head]! : 0
@@ -338,9 +338,9 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     const hy = head >= 0 ? y(head) : height
     add(0, hy, `<path d="M${hx} ${ROW / 2}L${hx} ${hy}" class="wip" stroke-width="2" stroke-dasharray="3 4" fill="none"/>`)
     add(0, ROW, `<circle cx="${hx}" cy="${ROW / 2}" r="6" class="hole wip" stroke-width="2" stroke-dasharray="3 2"/>`)
-    const label = `まだ記録していない変更（${changes}件）`
+    const label = `未コミットの変更（${changes}件）`
     add(0, ROW, `<text x="${textX}" y="${ROW / 2 - 3}" class="t" font-size="14" font-weight="600">${xml(label)}</text>`)
-    add(0, ROW, `<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('保存はされていますが、まだ「記録（コミット）」していません')}</text>`)
+    add(0, ROW, `<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('ファイルは保存済みですが、まだコミット（記録）していません')}</text>`)
   }
 
   // 点と文字
@@ -377,14 +377,14 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     put(
       `<text x="${px}" y="${cy - 5}" class="t" font-size="14"${isMerge ? ' opacity=".7"' : ''}>${xml(subject)}</text>`,
     )
-    const meta = `${isMerge ? '合流 ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)} ・ ${c.hash.slice(0, 7)}`
+    const meta = `${isMerge ? 'マージ ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)} ・ ${c.hash.slice(0, 7)}`
     put(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)
   })
 
   // ホバーの色とツールチップ。文字や点の上でも出るように、一番手前に重ねる
   commits.forEach((c, i) => {
     const message = c.body ? `${c.subject}\n\n${c.body}` : c.subject
-    const tip = `${clipTip(message)}\n\n${c.author} ・ ${fullDate(c.time)}\n記録番号: ${c.hash.slice(0, 7)}`
+    const tip = `${clipTip(message)}\n\n${c.author} ・ ${fullDate(c.time)}\nコミット ID: ${c.hash.slice(0, 7)}`
     add(
       (i + top) * ROW,
       (i + top + 1) * ROW,

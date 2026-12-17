@@ -1,5 +1,5 @@
 // リベハブ Git の歴史マップ
-// 会話の横のペインに、Git の記録（コミット）を線でつないだ地図として表示する。
+// 会話の横のペインに、Git のコミットを線でつないだ地図として表示する。
 // 見るだけ：このペインから Git を書き換えることはしない。
 
 import { atom, read, update } from 'claude-code'
@@ -22,7 +22,7 @@ const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
 const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
-// 未アップロードを 1 本ずつ数えるブランチの上限（多すぎると読み込みが重くなる）
+// 未プッシュを 1 本ずつ数えるブランチの上限（多すぎると読み込みが重くなる）
 const MAX_BRANCHES = 50
 // 行の右に置く「GitHub ↗」のぶんの幅（px）
 const LINK_WIDTH = 80
@@ -74,7 +74,7 @@ async function load($: EngineInterface) {
     const noGit = inside.exitCode === 127
     await update($, snapshot, (): Snapshot => ({
       status: 'not-repo',
-      message: noGit ? 'このパソコンで Git が見つかりませんでした。' : 'このフォルダはまだ Git で管理されていません。',
+      message: noGit ? 'このパソコンで Git が見つかりませんでした。' : 'このフォルダはまだ Git リポジトリではありません（Git で管理されていません）。',
     }))
     return
   }
@@ -109,7 +109,7 @@ async function load($: EngineInterface) {
   const commits = parseLog(log.stdout, remotes)
   // 出力が長すぎて途中で切れたときは、読みかけの最後の 1 件を捨てる
   if (log.isStdoutTruncated) commits.pop()
-  // GitHub とつながっていれば、記録のページを開けるようにする
+  // GitHub とつながっていれば、コミットのページを開けるようにする
   let webUrl: string | null = null
   let unpushed: string[] = []
   for (const name of [...remotes].sort((a, b) => Number(b === 'origin') - Number(a === 'origin'))) {
@@ -143,11 +143,11 @@ async function load($: EngineInterface) {
 }
 
 /**
- * すべてのブランチについて、ネット上のどこにもない記録を数える。
- * いまいるブランチだけを見ていると、ほかのブランチのアップロード忘れに気づけないため。
+ * すべてのブランチについて、リモートのどこにもないコミットを数える。
+ * いまいるブランチだけを見ていると、ほかのブランチのプッシュ忘れに気づけないため。
  */
 async function branchSync($: EngineInterface, remotes: string[]): Promise<{ unpushedTotal: number; branches: BranchSync[] }> {
-  // ネット上の保管場所がなければ、アップロードのしようがないので数えない
+  // リモートがなければ、プッシュのしようがないので数えない
   if (remotes.length === 0) return { unpushedTotal: 0, branches: [] }
   const [heads, remoteRefs, total] = await Promise.all([
     git($, ['for-each-ref', '--format=%(refname:short)%09%(upstream:short)', 'refs/heads']),
@@ -187,38 +187,38 @@ async function openPane($: EngineInterface) {
 // ---------------------------------------------------------------------------
 
 function syncText(s: Extract<Snapshot, { status: 'ok' }>): string {
-  if (s.remotes.length === 0) return 'GitHub などのネット上の保管場所とはつながっていません（このパソコンの中だけの記録です）'
-  if (!s.upstream) return 'このブランチは、まだネット上（GitHub など）にアップロードされていません'
-  if (s.ahead === 0 && s.behind === 0) return `ネット上（${s.upstream}）と同じ状態です`
+  if (s.remotes.length === 0) return 'リモートリポジトリ（GitHub など）とつながっていません（このパソコンの中だけのコミットです）'
+  if (!s.upstream) return 'このブランチは、まだリモート（GitHub など）にアップロード（プッシュ）されていません'
+  if (s.ahead === 0 && s.behind === 0) return `リモート（${s.upstream}）と同じ状態です`
   if (s.ahead > 0 && s.behind > 0) {
-    return `手元とネット上（${s.upstream}）で、別々の記録が進んでいます（手元だけに ${s.ahead} 件、ネット上だけに ${s.behind} 件）。Claude に「ネット上の記録を取り込んでから、アップロードして」と頼むと整えてもらえます`
+    return `手元とリモート（${s.upstream}）で、別々のコミットが進んでいます（手元だけに ${s.ahead} 件、リモートだけに ${s.behind} 件）。Claude に「リモートの変更を取り込んで（プルして）から、プッシュして」と頼むと整えてもらえます`
   }
   const parts: string[] = []
-  if (s.ahead > 0) parts.push(`まだアップロードしていない記録が ${s.ahead} 件`)
-  if (s.behind > 0) parts.push(`ネット上にだけある新しい記録が ${s.behind} 件`)
+  if (s.ahead > 0) parts.push(`まだアップロード（プッシュ）していないコミットが ${s.ahead} 件`)
+  if (s.behind > 0) parts.push(`まだ取り込んで（プルして）いないリモートのコミットが ${s.behind} 件`)
   return parts.join('、') + 'あります'
 }
 
 const GUIDE = `
 **信号の見方**
 
-- **🟢 安全** … 変更はすべて記録（コミット）済みで、ネット上（GitHub など）にもアップロード済みです。
-- **🟡 要注意** … まだ記録していない変更か、まだアップロードしていない記録があります。**どのブランチにあっても**数えます。作業の区切りで Claude に「記録してアップロードして」と頼みましょう。
-- **🔴 対処が必要** … 手元とネット上で、別々の記録が進んでいます。Claude に「ネット上の記録を取り込んでから、アップロードして」と頼んでください。
+- **🟢 安全** … 変更はすべてコミット済みで、リモート（GitHub など）にもプッシュ（アップロード）済みです。
+- **🟡 要注意** … 未コミットの変更か、まだプッシュしていないコミットがあります。**どのブランチにあっても**数えます。作業の区切りで Claude に「変更をコミットして、プッシュして」と頼みましょう。
+- **🔴 対処が必要** … 手元とリモートで、別々のコミットが進んでいます。Claude に「リモートの変更を取り込んで（プルして）から、プッシュして」と頼んでください。
 
 **この図の見方**
 
-- **● 点** … 1 回ぶんの「記録（コミット）」です。ゲームのセーブポイントのようなものです。上ほど新しく、下ほど古い記録です。
-- **線** … 記録のつながりです。色ちがいの線は「ブランチ（作業の流れ）」で、本流から枝分かれして別の作業を進めていることを表します。
-- **○ 白抜きの点** … 「合流（マージ）」です。枝分かれした作業を本流にまとめた記録です。
-- **● いまここ（オレンジのラベル）** … あなた（と Claude）がいま作業している場所です。
-- **色つきのラベル** … ブランチの名前です。**☁** が付いていたら、ネット上（GitHub など）にも同じ位置の記録があります。
-- **☁ 枠だけのラベル** … ネット上にだけあるブランチです。
-- **◆ 黄色のラベル** … 「タグ」。「v1.0」のように、大事な記録に付けた名札です。
-- **点線の丸** … まだ記録していない変更です。ファイルは保存されていますが、セーブポイントはまだ作っていません。
+- **● 点** … 1 回ぶんの「コミット（変更の記録）」です。ゲームのセーブポイントのようなものです。上ほど新しく、下ほど古いコミットです。
+- **線** … コミットのつながりです。色ちがいの線は「ブランチ（作業の流れ）」で、メインのブランチから枝分かれして別の作業を進めていることを表します。
+- **○ 白抜きの点** … 「マージ（合流）」です。枝分かれしたブランチを別のブランチにまとめたコミットです。
+- **● いまここ（オレンジのラベル）** … いまチェックアウトしている場所（HEAD）です。あなた（と Claude）はここで作業しています。
+- **色つきのラベル** … ブランチの名前です。**☁** が付いていたら、リモート（GitHub など）にも同じ位置のブランチがあります。
+- **☁ 枠だけのラベル** … リモートにだけあるブランチ（リモートブランチ）です。
+- **◆ 黄色のラベル** … 「タグ」。「v1.0」のように、大事なコミットに付けた名札です。
+- **点線の丸** … 未コミットの変更です。ファイルは保存されていますが、まだコミットしていません。
 
-記録にマウスを乗せると、コミットメッセージの全文が表示されます。行の右の **GitHub ↗** を押すと、その記録のページが開きます（アップロード済みの記録だけ）。
-このペインは見るだけで、Git を操作することはありません。
+コミットにマウスを乗せると、コミットメッセージの全文が表示されます。行の右の **GitHub ↗** を押すと、そのコミットのページが開きます（プッシュ済みのコミットだけ）。
+このペインは見るだけで、Git を操作することはありません。操作したいときは、入力欄から Claude に「変更をコミットして」「GitHub にプッシュして」のように頼んでください。
 `.trim()
 
 // ---------------------------------------------------------------------------
@@ -271,7 +271,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || snap.status === 'loading' || snap.status === 'not-repo') return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const signal = signalOf(snap)
-    const where = snap.branch ? `ブランチ「${snap.branch}」` : 'ブランチの外'
+    const where = snap.branch ? `ブランチ「${snap.branch}」` : 'detached HEAD（ブランチの外）'
     const rest = [where, ...(signal?.notes ?? [])].join(' ・ ')
     return (
       <Box gap={1} alignItems="center" justifyContent="space-between">
@@ -344,7 +344,7 @@ export const register: Register = on => {
           {guideBox}
           <Text>{snap.message}</Text>
           <Text dimColor>
-            Git は、ファイルの変更を「記録（コミット）」として残しておく仕組みです。いつ・誰が・何を変えたかを後から見返したり、前の状態に戻したりできます。
+            Git は、ファイルの変更を「コミット（変更の記録）」として残しておく仕組みです。いつ・誰が・何を変えたかを後から見返したり、前の状態に戻したりできます。Git を使い始めるときは、Claude に「このフォルダで git init して」と頼んでください。
           </Text>
         </Box>
       )
@@ -353,8 +353,8 @@ export const register: Register = on => {
     const changes: Change[] = snap.changes
     const changeSummary =
       changes.length === 0
-        ? '✅ 変更はすべて記録（コミット）済みです'
-        : `✏️ まだ記録していない変更が ${changes.length} 件あります：${changes
+        ? '✅ 変更はすべてコミット済みです'
+        : `✏️ 未コミットの変更が ${changes.length} 件あります：${changes
             .slice(0, 3)
             .map(c => `${c.path.split('/').pop()}（${changeLabel(c.status)}）`)
             .join('、')}${changes.length > 3 ? ' など' : ''}`
@@ -370,13 +370,13 @@ export const register: Register = on => {
         )}
         <Text>
           📍 いま作業している場所：
-          <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定の記録（ブランチの外）'}</Text>
+          <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定のコミット（detached HEAD）'}</Text>
         </Text>
         <Text>{changeSummary}</Text>
         {snap.status === 'ok' && <Text>☁ {syncText(snap)}</Text>}
         {others.length > 0 && (
           <Box key="others" flexDirection="column">
-            <Text>📤 ほかのブランチにも、まだアップロードしていない記録があります：</Text>
+            <Text>📤 ほかのブランチにも、まだプッシュしていないコミットがあります：</Text>
             {others.map(b => (
               <Text key={`branch:${b.name}`} wrap="truncate-end">
                 {'　・'}
@@ -393,7 +393,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {header}
           {statusCard}
-          <Text dimColor>まだ記録（コミット）が 1 件もありません。最初の記録を作ると、ここに地図が表示されます。</Text>
+          <Text dimColor>まだコミットが 1 件もありません。最初のコミットを作ると、ここに地図が表示されます。</Text>
         </Box>
       )
     }
@@ -408,9 +408,9 @@ export const register: Register = on => {
       const width = Math.max(360, Math.min(1400, columns * 8 - 24 - (webUrl ? LINK_WIDTH : 0)))
       // リンクを置くときは 1 行ずつの画像にして、横にリンクを並べる
       const chunks = graphChunks({ commits, changes: changes.length, width }, webUrl ? 1 : undefined)
-      // まだ記録していない変更の行には、対応する記録がない
+      // 未コミットの変更の行には、対応するコミットがない
       const top = changes.length > 0 ? 1 : 0
-      // 大きさを指定しないと、記録が多いときに全体が小さく縮んで読めなくなる。
+      // 大きさを指定しないと、コミットが多いときに全体が小さく縮んで読めなくなる。
       // 原寸の画像をすき間なく縦に並べ、ペインをスクロールして読めるようにする
       graph = (
         <Box key="graph" flexDirection="column">
@@ -422,7 +422,7 @@ export const register: Register = on => {
                 source={k.svg}
                 width={k.width}
                 height={k.height}
-                alt={i === 0 ? `Git の記録 ${commits.length} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」` : (c?.subject ?? `図の続き（${i + 1}）`)}
+                alt={i === 0 ? `Git のコミット ${commits.length} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」` : (c?.subject ?? `図の続き（${i + 1}）`)}
                 isInteractive
               />
             )

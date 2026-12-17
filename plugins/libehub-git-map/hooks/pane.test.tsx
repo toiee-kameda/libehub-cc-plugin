@@ -88,7 +88,7 @@ test('デスクトップでは線の図（SVG）と日本語の状態を表示�
   await setup($, on, true)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /ブランチ「main」/ }))?.text).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /まだ記録していない変更が 1 件/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /未コミットの変更が 1 件/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
   // 見るだけの地図：詳しく見る欄と依頼ボタンは出さない
   expect(await ui.find({ type: 'Select' })).toBeUndefined()
@@ -138,7 +138,7 @@ test('ターミナルでは文字の一覧に切り替える', async ($, on) => 
 test('Git でないフォルダでは、やさしい説明を出す', async ($, on) => {
   await setup($, on, false)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /まだ Git で管理されていません/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /まだ Git リポジトリではありません/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
@@ -160,7 +160,7 @@ const BAND = {
 test('プロンプトの上に、状態とマップを開くボタンを出す', async ($, on) => {
   await setup($, on, true)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /ブランチ「main」.*まだ記録していない変更 1 件/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /ブランチ「main」.*未コミットの変更 1 件/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'open-map' })).toBeDefined()
   await ui.unmount()
 })
@@ -168,14 +168,14 @@ test('プロンプトの上に、状態とマップを開くボタンを出す',
 test('記録していない変更があると、帯に 🟡 の信号を出す', async ($, on) => {
   await setup($, on, true)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^🟡 まだ記録していない変更があります$/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^🟡 未コミットの変更があります$/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
 test('すべて記録・アップロード済みなら 🟢 の信号を出す', async ($, on) => {
   await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: '' })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^🟢 すべて記録・アップロード済みです$/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^🟢 すべてコミット・プッシュ済みです$/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
@@ -183,10 +183,10 @@ test('手元とネット上が分かれていたら 🔴 の信号を出し、�
   const repo = { ...DEFAULT_REPO, status: '', ahead: 2, behind: 2, heads: { main: { upstream: 'origin/main', unpushed: 2 } } }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await band.find({ type: 'Text', text: /^🔴 手元とネット上の記録が分かれています$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^🔴 手元とリモートのコミットが分かれています$/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await pane.find({ type: 'Text', text: /ネット上の記録を取り込んでから、アップロードして/ }))?.text).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /リモートの変更を取り込んで（プルして）から、プッシュして/ }))?.text).toBeDefined()
   await pane.unmount()
 })
 
@@ -201,13 +201,13 @@ test('いまいないブランチのアップロード忘れも、帯とペイ�
   }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await band.find({ type: 'Text', text: /^🟡 まだアップロードしていない記録があります$/ }))?.text).toBeDefined()
-  expect((await band.find({ type: 'Text', text: /未アップロード 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^🟡 まだプッシュしていないコミットがあります$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /未プッシュ 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /ほかのブランチにも/ }))?.text).toBeDefined()
   expect(
-    (await pane.find({ type: 'Text', text: /ブランチ「claude\/astro-starlight」に 2 件（ネット上にまだない作業の流れです）/ }))?.text,
+    (await pane.find({ type: 'Text', text: /ブランチ「claude\/astro-starlight」に 2 件（リモートにまだないブランチです）/ }))?.text,
   ).toBeDefined()
   await pane.unmount()
 })
