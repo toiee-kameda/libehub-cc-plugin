@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Change, Commit, Snapshot } from '../types'
+import type { BranchSync, Change, Commit, Snapshot } from '../types'
 import {
   LOG_FORMAT,
   changeLabel,
@@ -16,15 +16,18 @@ import {
   parseStatus,
   relativeTime,
 } from './graph'
+import { branchLine, otherBranches, signalOf } from './signal'
 
 const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
 const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
+// 未アップロードを 1 本ずつ数えるブランチの上限（多すぎると読み込みが重くなる）
+const MAX_BRANCHES = 50
 // 行の右に置く「GitHub ↗」のぶんの幅（px）
 const LINK_WIDTH = 80
 
-const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-2' })
+const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-3' })
 const showGuide = atom({ plugin: 'libehub-git-map', key: 'showGuide' } as const, false)
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
@@ -120,10 +123,14 @@ async function load($: EngineInterface) {
     break
   }
 
+  const { unpushedTotal, branches } = await branchSync($, remotes)
+
   await update($, snapshot, (): Snapshot => ({
     status: 'ok',
     webUrl,
     unpushed,
+    unpushedTotal,
+    branches,
     branch,
     commits,
     changes,
@@ -133,6 +140,40 @@ async function load($: EngineInterface) {
     remotes,
     loadedAt: Date.now(),
   }))
+}
+
+/**
+ * すべてのブランチについて、ネット上のどこにもない記録を数える。
+ * いまいるブランチだけを見ていると、ほかのブランチのアップロード忘れに気づけないため。
+ */
+async function branchSync($: EngineInterface, remotes: string[]): Promise<{ unpushedTotal: number; branches: BranchSync[] }> {
+  // ネット上の保管場所がなければ、アップロードのしようがないので数えない
+  if (remotes.length === 0) return { unpushedTotal: 0, branches: [] }
+  const [heads, remoteRefs, total] = await Promise.all([
+    git($, ['for-each-ref', '--format=%(refname:short)%09%(upstream:short)', 'refs/heads']),
+    git($, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes']),
+    git($, ['rev-list', '--count', '--branches', '--not', '--remotes']),
+  ])
+  if (heads.exitCode !== 0 || total.exitCode !== 0) return { unpushedTotal: 0, branches: [] }
+  const onRemote = new Set(lines(remoteRefs.stdout))
+  const list = lines(heads.stdout)
+    .slice(0, MAX_BRANCHES)
+    .map(l => {
+      const [name = '', upstream = ''] = l.split('\t')
+      return { name, upstream: upstream || null }
+    })
+    .filter(b => b.name)
+  const counted = await Promise.all(
+    list.map(async (b): Promise<BranchSync> => {
+      const out = await git($, ['rev-list', '--count', `refs/heads/${b.name}`, '--not', '--remotes'])
+      return {
+        ...b,
+        unpushed: out.exitCode === 0 ? Number(out.stdout.trim()) || 0 : 0,
+        onRemote: remotes.some(r => onRemote.has(`${r}/${b.name}`)),
+      }
+    }),
+  )
+  return { unpushedTotal: Number(total.stdout.trim()) || 0, branches: counted.filter(b => b.unpushed > 0) }
 }
 
 async function openPane($: EngineInterface) {
@@ -149,6 +190,9 @@ function syncText(s: Extract<Snapshot, { status: 'ok' }>): string {
   if (s.remotes.length === 0) return 'GitHub などのネット上の保管場所とはつながっていません（このパソコンの中だけの記録です）'
   if (!s.upstream) return 'このブランチは、まだネット上（GitHub など）にアップロードされていません'
   if (s.ahead === 0 && s.behind === 0) return `ネット上（${s.upstream}）と同じ状態です`
+  if (s.ahead > 0 && s.behind > 0) {
+    return `手元とネット上（${s.upstream}）で、別々の記録が進んでいます（手元だけに ${s.ahead} 件、ネット上だけに ${s.behind} 件）。Claude に「ネット上の記録を取り込んでから、アップロードして」と頼むと整えてもらえます`
+  }
   const parts: string[] = []
   if (s.ahead > 0) parts.push(`まだアップロードしていない記録が ${s.ahead} 件`)
   if (s.behind > 0) parts.push(`ネット上にだけある新しい記録が ${s.behind} 件`)
@@ -156,6 +200,12 @@ function syncText(s: Extract<Snapshot, { status: 'ok' }>): string {
 }
 
 const GUIDE = `
+**信号の見方**
+
+- **🟢 安全** … 変更はすべて記録（コミット）済みで、ネット上（GitHub など）にもアップロード済みです。
+- **🟡 要注意** … まだ記録していない変更か、まだアップロードしていない記録があります。**どのブランチにあっても**数えます。作業の区切りで Claude に「記録してアップロードして」と頼みましょう。
+- **🔴 対処が必要** … 手元とネット上で、別々の記録が進んでいます。Claude に「ネット上の記録を取り込んでから、アップロードして」と頼んでください。
+
 **この図の見方**
 
 - **● 点** … 1 回ぶんの「記録（コミット）」です。ゲームのセーブポイントのようなものです。上ほど新しく、下ほど古い記録です。
@@ -220,15 +270,21 @@ export const register: Register = on => {
     // Git で管理していないフォルダでは何も出さない（アンケートが出ているときも譲る）
     if (e.props.hasSurvey || snap.status === 'loading' || snap.status === 'not-repo') return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
+    const signal = signalOf(snap)
     const where = snap.branch ? `ブランチ「${snap.branch}」` : 'ブランチの外'
-    const n = snap.changes.length
-    const notes = [n > 0 ? `まだ記録していない変更 ${n} 件` : '変更はすべて記録済み']
-    if (snap.status === 'ok' && snap.ahead > 0) notes.push(`未アップロード ${snap.ahead} 件`)
-    if (snap.status === 'ok' && snap.behind > 0) notes.push(`ネット上に新しい記録 ${snap.behind} 件`)
+    const rest = [where, ...(signal?.notes ?? [])].join(' ・ ')
     return (
       <Box gap={1} alignItems="center" justifyContent="space-between">
-        <Text dimColor wrap="truncate-end">
-          🗺 {where} ・ {notes.join(' ・ ')}
+        <Text wrap="truncate-end">
+          {signal && (
+            <Text key="signal" color={signal.color} weight="semibold">
+              {signal.icon} {signal.headline}
+            </Text>
+          )}
+          <Text key="rest" dimColor>
+            {signal ? ' ・ ' : ''}
+            {rest}
+          </Text>
         </Text>
         <Button key="open-map" hotkey="g" onPress={() => void openPane($)}>
           Git の歴史マップを開く
@@ -303,14 +359,32 @@ export const register: Register = on => {
             .map(c => `${c.path.split('/').pop()}（${changeLabel(c.status)}）`)
             .join('、')}${changes.length > 3 ? ' など' : ''}`
 
+    const signal = signalOf(snap)
+    const others = snap.status === 'ok' ? otherBranches(snap) : []
     const statusCard = (
       <Box key="status" flexDirection="column" borderStyle="round" paddingX={1} paddingY={0.5} gap={0.5}>
+        {signal && (
+          <Text key="signal" color={signal.color} weight="semibold">
+            {signal.icon} {signal.headline}
+          </Text>
+        )}
         <Text>
           📍 いま作業している場所：
           <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定の記録（ブランチの外）'}</Text>
         </Text>
         <Text>{changeSummary}</Text>
         {snap.status === 'ok' && <Text>☁ {syncText(snap)}</Text>}
+        {others.length > 0 && (
+          <Box key="others" flexDirection="column">
+            <Text>📤 ほかのブランチにも、まだアップロードしていない記録があります：</Text>
+            {others.map(b => (
+              <Text key={`branch:${b.name}`} wrap="truncate-end">
+                {'　・'}
+                {branchLine(b)}
+              </Text>
+            ))}
+          </Box>
+        )}
       </Box>
     )
 

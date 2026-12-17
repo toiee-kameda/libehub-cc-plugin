@@ -21,9 +21,25 @@ const LOG = [
   .map(f => f.join('\x1f'))
   .join('\x1e\n') + '\x1e'
 
+/** ブランチごとの状態（未アップロードの数など）の作り物 */
+type Repo = {
+  /** いまいるブランチの「手元だけ」「ネット上だけ」の記録数 */
+  ahead?: number
+  behind?: number
+  /** `git status --porcelain` の出力 */
+  status?: string
+  /** 手元のブランチ：名前 → 追いかけているネット上のブランチと、未アップロードの数 */
+  heads?: Record<string, { upstream?: string; unpushed: number }>
+  /** ネット上にあるブランチ */
+  remoteRefs?: string[]
+}
+
+const DEFAULT_REPO: Repo = { heads: { main: { upstream: 'origin/main', unpushed: 0 } }, remoteRefs: ['origin/main'] }
+
 /** git の各コマンドに、それらしい出力を返す */
-function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed = '') {
+function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed = '', repo: Repo = DEFAULT_REPO) {
   const args = argv.slice(5) // git -c ... -c ... を除く
+  const heads = repo.heads ?? {}
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
   if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
   switch (args[0]) {
@@ -32,24 +48,36 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
     case 'branch':
       return ok('main\n')
     case 'status':
-      return ok(' M index.html\n')
+      return ok(repo.status ?? ' M index.html\n')
     case 'remote':
       return args[1] === 'get-url' ? ok('git@github.com:someone/site.git\n') : ok('origin\n')
     case 'log':
       return ok(log + '\n')
+    case 'for-each-ref':
+      return args.includes('refs/heads')
+        ? ok(Object.entries(heads).map(([n, h]) => `${n}\t${h.upstream ?? ''}\n`).join(''))
+        : ok((repo.remoteRefs ?? []).map(r => r + '\n').join(''))
     case 'rev-list':
-      return ok(args.includes('--not') ? unpushed : '0\t0\n')
+      if (args.includes('--count') && args.includes('--branches')) {
+        return ok(`${Object.values(heads).reduce((sum, h) => sum + h.unpushed, 0)}\n`)
+      }
+      if (args.includes('--count') && args.includes('--not')) {
+        const name = String(args.find(a => a.startsWith('refs/heads/'))).slice('refs/heads/'.length)
+        return ok(`${heads[name]?.unpushed ?? 0}\n`)
+      }
+      if (args.includes('--not')) return ok(unpushed)
+      return ok(`${repo.ahead ?? 0}\t${repo.behind ?? 0}\n`)
     default:
       return ok('')
   }
 }
 
-async function setup($: any, on: any, isRepo: boolean, log?: string, unpushed?: string) {
+async function setup($: any, on: any, isRepo: boolean, log?: string, unpushed?: string, repo?: Repo) {
   on('command.register', () => ({ value: { command: 'git-map' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log, unpushed))
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log, unpushed, repo))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'git-map', args: '' })
   // 読み込みが終わるのを少し待つ
@@ -135,6 +163,53 @@ test('プロンプトの上に、状態とマップを開くボタンを出す',
   expect((await ui.find({ type: 'Text', text: /ブランチ「main」.*まだ記録していない変更 1 件/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'open-map' })).toBeDefined()
   await ui.unmount()
+})
+
+test('記録していない変更があると、帯に 🟡 の信号を出す', async ($, on) => {
+  await setup($, on, true)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^🟡 まだ記録していない変更があります$/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('すべて記録・アップロード済みなら 🟢 の信号を出す', async ($, on) => {
+  await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: '' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /^🟢 すべて記録・アップロード済みです$/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('手元とネット上が分かれていたら 🔴 の信号を出し、ペインで頼み方を伝える', async ($, on) => {
+  const repo = { ...DEFAULT_REPO, status: '', ahead: 2, behind: 2, heads: { main: { upstream: 'origin/main', unpushed: 2 } } }
+  await setup($, on, true, undefined, undefined, repo)
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^🔴 手元とネット上の記録が分かれています$/ }))?.text).toBeDefined()
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /ネット上の記録を取り込んでから、アップロードして/ }))?.text).toBeDefined()
+  await pane.unmount()
+})
+
+test('いまいないブランチのアップロード忘れも、帯とペインで知らせる', async ($, on) => {
+  const repo: Repo = {
+    status: '',
+    heads: {
+      main: { upstream: 'origin/main', unpushed: 0 },
+      'claude/astro-starlight': { unpushed: 2 },
+    },
+    remoteRefs: ['origin/main'],
+  }
+  await setup($, on, true, undefined, undefined, repo)
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^🟡 まだアップロードしていない記録があります$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /未アップロード 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /ほかのブランチにも/ }))?.text).toBeDefined()
+  expect(
+    (await pane.find({ type: 'Text', text: /ブランチ「claude\/astro-starlight」に 2 件（ネット上にまだない作業の流れです）/ }))?.text,
+  ).toBeDefined()
+  await pane.unmount()
 })
 
 test('Git でないフォルダでは、帯に何も出さない', async ($, on) => {
