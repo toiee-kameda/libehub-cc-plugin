@@ -61,14 +61,14 @@ export function signalOf(snap: Snapshot): Signal | null {
         : others.length === 1
           ? `（ブランチ「${shortName(others[0]!.name)}」を含む）`
           : `（ほかのブランチ ${others.length} 本を含む）`
-    notes.push(`未プッシュ ${snap.unpushedTotal} 件${extra}`)
+    notes.push(`未アップロード（プッシュ） ${snap.unpushedTotal} 件${extra}`)
   }
-  if (snap.behind > 0) notes.push(`未プル ${snap.behind} 件`)
+  if (snap.behind > 0) notes.push(`未取り込み（プル） ${snap.behind} 件`)
 
   if (diverged) return make('alert', '手元とリモートのコミットが分かれています', notes)
   if (n > 0) return make('caution', '未コミットの変更があります', notes)
-  if (snap.unpushedTotal > 0) return make('caution', 'まだプッシュしていないコミットがあります', notes)
-  if (snap.behind > 0) return make('caution', 'リモートにまだプルしていないコミットがあります', notes)
+  if (snap.unpushedTotal > 0) return make('caution', 'まだアップロード（プッシュ）していないコミットがあります', notes)
+  if (snap.behind > 0) return make('caution', 'リモートにまだ取り込んで（プルして）いないコミットがあります', notes)
   if (snap.remotes.length === 0) return make('ok', 'コミット済みです（リモートリポジトリとはつながっていません）', notes)
-  return make('ok', 'すべてコミット・プッシュ済みです', notes)
+  return make('ok', 'すべてコミット・アップロード（プッシュ）済みです', notes)
 }

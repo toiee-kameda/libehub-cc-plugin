@@ -175,7 +175,7 @@ test('記録していない変更があると、帯に 🟡 の信号を出す',
 test('すべて記録・アップロード済みなら 🟢 の信号を出す', async ($, on) => {
   await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: '' })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^🟢 すべてコミット・プッシュ済みです$/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^🟢 すべてコミット・アップロード（プッシュ）済みです$/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
@@ -186,7 +186,7 @@ test('手元とネット上が分かれていたら 🔴 の信号を出し、�
   expect((await band.find({ type: 'Text', text: /^🔴 手元とリモートのコミットが分かれています$/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await pane.find({ type: 'Text', text: /リモートの変更を取り込んで（プルして）から、プッシュして/ }))?.text).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /リモートの変更をプルしてから、プッシュして/ }))?.text).toBeDefined()
   await pane.unmount()
 })
 
@@ -201,8 +201,8 @@ test('いまいないブランチのアップロード忘れも、帯とペイ�
   }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await band.find({ type: 'Text', text: /^🟡 まだプッシュしていないコミットがあります$/ }))?.text).toBeDefined()
-  expect((await band.find({ type: 'Text', text: /未プッシュ 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^🟡 まだアップロード（プッシュ）していないコミットがあります$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /未アップロード（プッシュ） 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /ほかのブランチにも/ }))?.text).toBeDefined()

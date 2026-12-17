@@ -340,7 +340,7 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     add(0, ROW, `<circle cx="${hx}" cy="${ROW / 2}" r="6" class="hole wip" stroke-width="2" stroke-dasharray="3 2"/>`)
     const label = `未コミットの変更（${changes}件）`
     add(0, ROW, `<text x="${textX}" y="${ROW / 2 - 3}" class="t" font-size="14" font-weight="600">${xml(label)}</text>`)
-    add(0, ROW, `<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('ファイルは保存済みですが、まだコミット（記録）していません')}</text>`)
+    add(0, ROW, `<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('ファイルは保存済みですが、まだコミットしていません')}</text>`)
   }
 
   // 点と文字
