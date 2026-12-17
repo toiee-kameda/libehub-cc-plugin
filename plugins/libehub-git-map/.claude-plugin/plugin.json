@@ -1,0 +1,11 @@
+{
+  "name": "libehub-git-map",
+  "version": "0.1.0",
+  "description": "Git の歴史を、線でつないだ地図として会話の横に表示します（日本語・見るだけ・非エンジニア向け）",
+  "author": { "name": "リベハブ" },
+  "homepage": "https://github.com/toiee-kameda/libehub-cc-plugin/tree/main/plugins/libehub-git-map",
+  "repository": "https://github.com/toiee-kameda/libehub-cc-plugin",
+  "keywords": ["git", "graph", "japanese", "libehub", "mod", "pane"],
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

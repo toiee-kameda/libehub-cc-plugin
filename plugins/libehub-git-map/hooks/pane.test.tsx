@@ -1,0 +1,81 @@
+import { expect, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'libehub-git-map',
+  component: 'Pane',
+  requestId: 'libehub-git-map',
+  props: {
+    title: 'Git の歴史マップ',
+    isFocused: false,
+    bodyColumns: 80,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+const LOG = [
+  ['b'.repeat(40), 'a'.repeat(40), 'HEAD -> main, origin/main', '山田', '1700000000', 'トップページを修正'],
+  ['a'.repeat(40), '', '', '山田', '1699000000', '最初の記録'],
+]
+  .map(f => f.join('\x1f'))
+  .join('\n')
+
+/** git の各コマンドに、それらしい出力を返す */
+function fakeGit(argv: readonly string[], isRepo: boolean) {
+  const args = argv.slice(5) // git -c ... -c ... を除く
+  const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
+  if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
+  switch (args[0]) {
+    case 'rev-parse':
+      return args[1] === '--is-inside-work-tree' ? ok('true\n') : ok('origin/main\n')
+    case 'branch':
+      return ok('main\n')
+    case 'status':
+      return ok(' M index.html\n')
+    case 'remote':
+      return ok('origin\n')
+    case 'log':
+      return ok(LOG + '\n')
+    case 'rev-list':
+      return ok('0\t0\n')
+    default:
+      return ok('')
+  }
+}
+
+async function setup($: any, on: any, isRepo: boolean) {
+  on('command.register', () => ({ value: { command: 'git-map' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'git-map', args: '' })
+  // 読み込みが終わるのを少し待つ
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+test('デスクトップでは線の図（SVG）と日本語の状態を表示する', async ($, on) => {
+  await setup($, on, true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /ブランチ「main」/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /まだ記録していない変更が 1 件/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('ターミナルでは文字の一覧に切り替える', async ($, on) => {
+  await setup($, on, true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: "Text", text: /Claude Desktop/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /トップページを修正/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('Git でないフォルダでは、やさしい説明を出す', async ($, on) => {
+  await setup($, on, false)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /まだ Git で管理されていません/ }))?.text).toBeDefined()
+  await ui.unmount()
+})

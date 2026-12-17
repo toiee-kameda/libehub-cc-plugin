@@ -1,0 +1,8 @@
+# Claude Code がプラグインを読み込むときに自動で作る型ファイル
+.claude-plugin/types/
+**/.claude-plugin/types/
+
+# OS・エディタ
+.DS_Store
+*.log
+node_modules/

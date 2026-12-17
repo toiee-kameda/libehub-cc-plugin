@@ -1,0 +1,14 @@
+{
+  "name": "libehub-cc-plugin",
+  "owner": { "name": "リベハブ" },
+  "metadata": {
+    "description": "リベハブが配布する Claude Code のプラグイン集（日本語・非エンジニア向け）"
+  },
+  "plugins": [
+    {
+      "name": "libehub-git-map",
+      "source": "./plugins/libehub-git-map",
+      "description": "Git の歴史を、線でつないだ地図として会話の横に表示します（日本語・見るだけ）"
+    }
+  ]
+}
