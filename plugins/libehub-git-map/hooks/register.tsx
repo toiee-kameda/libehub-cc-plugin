@@ -24,7 +24,7 @@ const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
 // 未プッシュを 1 本ずつ数えるブランチの上限（多すぎると読み込みが重くなる）
 const MAX_BRANCHES = 50
-// 行の右に置く「GitHub ↗」のぶんの幅（px）
+// 行の右に置くリンク（「a541af1 ↗」のようなコミット ID）のぶんの幅（px）
 const LINK_WIDTH = 80
 
 const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-3' })
@@ -282,7 +282,8 @@ export const register: Register = on => {
         <Text size="heading" weight="semibold">
           🗺 {TITLE}
         </Text>
-        <Box gap={1}>
+        <Box gap={1} alignItems="center">
+          {snap.status === 'ok' && snap.webUrl && <Link key="repo" href={snap.webUrl} label="GitHub で開く ↗" />}
           <Button key="refresh" hotkey="r" onPress={() => void refresh($)}>
             🔄 最新にする
           </Button>
@@ -368,7 +369,9 @@ export const register: Register = on => {
       // GitHub のリンクを置くときは、その列のぶん図を細くする
       const width = Math.max(360, Math.min(1400, columns * 8 - 24 - (webUrl ? LINK_WIDTH : 0)))
       // リンクを置くときは 1 行ずつの画像にして、横にリンクを並べる
-      const chunks = graphChunks({ commits, changes: changes.length, width }, webUrl ? 1 : undefined)
+      // リンクを出すコミットは、図の中の ID を省く（同じ ID が 2 回並ばないように）
+      const linked = new Set(webUrl ? commits.filter(c => !unpushed.has(c.hash)).map(c => c.hash) : [])
+      const chunks = graphChunks({ commits, changes: changes.length, width, linked }, webUrl ? 1 : undefined)
       // 未コミットの変更の行には、対応するコミットがない
       const top = changes.length > 0 ? 1 : 0
       // 大きさを指定しないと、コミットが多いときに全体が小さく縮んで読めなくなる。
@@ -391,7 +394,7 @@ export const register: Register = on => {
             return (
               <Box key={`row:${i}`} gap={1} alignItems="center">
                 {image}
-                {c && !unpushed.has(c.hash) && <Link href={`${webUrl}/commit/${c.hash}`} label="GitHub ↗" />}
+                {c && !unpushed.has(c.hash) && <Link href={`${webUrl}/commit/${c.hash}`} label={`${c.hash.slice(0, 7)} ↗`} />}
               </Box>
             )
           })}

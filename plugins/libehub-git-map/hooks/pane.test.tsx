@@ -109,11 +109,15 @@ test('記録が多くても、地図は縮めずに原寸の大きさで表示�
   await ui.unmount()
 })
 
-test('GitHub とつながっていれば、行ごとに記録のページへのリンクを出し、本文はツールチップに入れる', async ($, on) => {
+test('GitHub とつながっていれば、行ごとにコミット ID のリンクと、上にリポジトリへのリンクを出し、本文はツールチップに入れる', async ($, on) => {
   await setup($, on, true)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const links: any[] = await ui.findAll({ type: 'Link' })
+  const links: any[] = (await ui.findAll({ type: 'Link' })).filter((l: any) => l.props.href.includes('/commit/'))
   expect(links.map(l => l.props.href)).toEqual(['b', 'a'].map(h => `https://github.com/someone/site/commit/${h.repeat(40)}`))
+  // リンクの文字はコミット ID。図の中には同じ ID を出さない
+  expect(links.map(l => l.props.label)).toEqual(['bbbbbbb ↗', 'aaaaaaa ↗'])
+  // ペインの上に、リポジトリのページへのリンクを 1 つ出す
+  expect((await ui.find({ type: 'Link', label: 'GitHub で開く ↗' }) as any)?.props.href).toBe('https://github.com/someone/site')
   const svgs: any[] = await ui.findAll({ type: 'Svg' })
   expect(svgs.some(k => k.props.source.includes('本文の 1 行目'))).toBe(true)
   await ui.unmount()
@@ -122,8 +126,12 @@ test('GitHub とつながっていれば、行ごとに記録のページへの�
 test('まだアップロードしていない記録には、リンクを出さない', async ($, on) => {
   await setup($, on, true, undefined, 'b'.repeat(40) + '\n')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const links: any[] = await ui.findAll({ type: 'Link' })
+  const links: any[] = (await ui.findAll({ type: 'Link' })).filter((l: any) => l.props.href.includes('/commit/'))
   expect(links.map(l => l.props.href)).toEqual([`https://github.com/someone/site/commit/${'a'.repeat(40)}`])
+  // リンクのないコミットは、図の中に ID を残す
+  const svgs: any[] = await ui.findAll({ type: 'Svg' })
+  expect(svgs.some(k => k.props.source.includes('bbbbbbb</text>'))).toBe(true)
+  expect(svgs.some(k => k.props.source.includes('aaaaaaa</text>'))).toBe(false)
   await ui.unmount()
 })
 

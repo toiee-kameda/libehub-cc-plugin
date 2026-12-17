@@ -255,6 +255,8 @@ export type GraphOptions = {
   changes: number
   /** 横幅（px） */
   width: number
+  /** 横にリンクで ID を出すコミット。図の中の ID は省く */
+  linked?: ReadonlySet<string>
   now?: number
 }
 
@@ -377,7 +379,8 @@ function draw(o: GraphOptions): { parts: Part[]; width: number; height: number }
     put(
       `<text x="${px}" y="${cy - 5}" class="t" font-size="14"${isMerge ? ' opacity=".7"' : ''}>${xml(subject)}</text>`,
     )
-    const meta = `${isMerge ? 'マージ ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)} ・ ${c.hash.slice(0, 7)}`
+    const id = o.linked?.has(c.hash) ? '' : ` ・ ${c.hash.slice(0, 7)}`
+    const meta = `${isMerge ? 'マージ ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)}${id}`
     put(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)
   })
 
