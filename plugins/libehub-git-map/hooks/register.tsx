@@ -192,7 +192,21 @@ export const register: Register = on => {
 
   on('command.run', { command: 'git-map' }, async $ => {
     const opened = await openPane($)
-    return { text: opened.isPlaced ? `${TITLE}を開きました。` : `${TITLE}を表示できませんでした（${opened.reason}）` }
+    if (opened.isPlaced) return { text: `${TITLE}を開きました。` }
+    // 画面（アプリの表示部分）がまだつながっていないだけなら、つながった時点で表示する
+    if (opened.reason.startsWith('no-surface')) {
+      return { text: `${TITLE}は、画面の準備ができしだい表示します。少し待っても出ないときは、もう一度 /git-map を実行してください。` }
+    }
+    return { text: `${TITLE}を表示できませんでした（${opened.reason}）` }
+  })
+
+  // 画面（デスクトップアプリ・スマホなど）が後からつながったら、待っている地図を表示し直す
+  on('session.attach', async ($, e, next) => {
+    const attached = await next(e)
+    refresh($).catch(() => {})
+    const waiting = (await $.ui.panes()).some(p => p.id === PANE && !p.isPlaced)
+    if (waiting) await openPane($).catch(() => {})
+    return attached
   })
 
   // Claude が git やファイルを触ったら、地図を自動で最新にする

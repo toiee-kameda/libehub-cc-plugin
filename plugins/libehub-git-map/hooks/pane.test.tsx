@@ -109,3 +109,28 @@ test('Git でないフォルダでは、帯に何も出さない', async ($, on)
   expect(await ui.find({ type: 'Button', key: 'open-map' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('画面がまだないときは、つながったあとで地図を開き直す', async ($, on) => {
+  let surface = false
+  let placed = false
+  let opens = 0
+  on('command.register', () => ({ value: { command: 'git-map' } }))
+  on('ui.open', () => {
+    opens++
+    placed = surface
+    return { value: surface ? { isPlaced: true } : { isPlaced: false, reason: 'no-surface: no surface is attached' } }
+  })
+  on('ui.panes', () => ({ value: [{ id: 'libehub-git-map', title: 'Git の歴史マップ', isShown: false, isFocused: false, isPlaced: placed }] }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, true))
+  on('session.attach', (_: unknown, e: { clientId: string }) => {
+    surface = true
+    return { clientId: e.clientId }
+  })
+  await $.session.start({ cwd: '/', isInteractive: true })
+  const ran = await $.command.run({ command: 'git-map', args: '' })
+  expect(ran.text).toContain('画面の準備ができしだい表示します')
+  expect(opens).toBe(1)
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  expect(opens).toBe(2)
+})
