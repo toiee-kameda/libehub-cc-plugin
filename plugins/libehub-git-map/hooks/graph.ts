@@ -271,8 +271,11 @@ function pillsOf(c: Commit, color: string): Pill[] {
   return out
 }
 
-/** 地図全体を 1 枚の SVG にする */
-export function graphSvg(o: GraphOptions): { svg: string; height: number } {
+/** SVG の部品と、それが縦方向に占める範囲（px） */
+type Part = { from: number; to: number; svg: string }
+
+/** 地図全体を部品の一覧にする */
+function draw(o: GraphOptions): { parts: Part[]; width: number; height: number } {
   const { commits, changes, selected } = o
   const now = o.now ?? Date.now()
   const lay = layout(commits)
@@ -285,12 +288,16 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
   const x = (lane: number) => PAD + lane * LANE
   const y = (row: number) => (row + top) * ROW + ROW / 2
   // 図そのものに背景を持たせ、画面のテーマに関係なく文字が読めるようにする
-  const parts: string[] = [`<rect class="card" x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10"/>`]
+  const parts: Part[] = []
+  const add = (from: number, to: number, svg: string) => parts.push({ from, to, svg })
+  add(0, height, `<rect class="card" x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="10"/>`)
 
   // 行の背景（選択・ホバー）とツールチップ
   commits.forEach((c, i) => {
     const tip = `${c.subject}\n${c.author} ・ ${fullDate(c.time)}\n記録番号: ${c.hash.slice(0, 7)}`
-    parts.push(
+    add(
+      (i + top) * ROW,
+      (i + top + 1) * ROW,
       `<g class="row"><title>${xml(tip)}</title><rect class="${c.hash === selected ? 'sel' : 'bg'}" x="0" y="${(i + top) * ROW}" width="${width}" height="${ROW}" rx="6"/></g>`,
     )
   })
@@ -315,7 +322,7 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
       if (end > cy) d += `L${xl} ${end}`
       if (xl !== x2) d += `C${xl} ${y2 - ROW * 0.4} ${x2} ${y2 - ROW * 0.6} ${x2} ${y2}`
     }
-    parts.push(`<path d="${d}" fill="none" stroke="${laneColor(e.lane)}" stroke-width="2.5" stroke-linecap="round"/>`)
+    add(y1, y2, `<path d="${d}" fill="none" stroke="${laneColor(e.lane)}" stroke-width="2.5" stroke-linecap="round"/>`)
   }
 
   // まだ記録していない変更（一番上の点線）
@@ -324,11 +331,11 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
     const col = head >= 0 ? lay.cols[head]! : 0
     const hx = x(col)
     const hy = head >= 0 ? y(head) : height
-    parts.push(`<path d="M${hx} ${ROW / 2}L${hx} ${hy}" class="wip" stroke-width="2" stroke-dasharray="3 4" fill="none"/>`)
-    parts.push(`<circle cx="${hx}" cy="${ROW / 2}" r="6" class="hole wip" stroke-width="2" stroke-dasharray="3 2"/>`)
+    add(0, hy, `<path d="M${hx} ${ROW / 2}L${hx} ${hy}" class="wip" stroke-width="2" stroke-dasharray="3 4" fill="none"/>`)
+    add(0, ROW, `<circle cx="${hx}" cy="${ROW / 2}" r="6" class="hole wip" stroke-width="2" stroke-dasharray="3 2"/>`)
     const label = `まだ記録していない変更（${changes}件）`
-    parts.push(`<text x="${textX}" y="${ROW / 2 - 3}" class="t" font-size="14" font-weight="600">${xml(label)}</text>`)
-    parts.push(`<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('保存はされていますが、まだ「記録（コミット）」していません')}</text>`)
+    add(0, ROW, `<text x="${textX}" y="${ROW / 2 - 3}" class="t" font-size="14" font-weight="600">${xml(label)}</text>`)
+    add(0, ROW, `<text x="${textX}" y="${ROW / 2 + 14}" class="m" font-size="12">${xml('保存はされていますが、まだ「記録（コミット）」していません')}</text>`)
   }
 
   // 点と文字
@@ -339,8 +346,10 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
     const cy = y(i)
     const isMerge = c.parents.length > 1
     const isHead = i === head
-    if (isHead) parts.push(`<circle cx="${cx}" cy="${cy}" r="10" fill="${color}" opacity=".22"/>`)
-    parts.push(
+    // この記録の点と文字は、自分の行の中に収まる
+    const put = (svg: string) => add((i + top) * ROW, (i + top + 1) * ROW, svg)
+    if (isHead) put(`<circle cx="${cx}" cy="${cy}" r="10" fill="${color}" opacity=".22"/>`)
+    put(
       isMerge
         ? `<circle cx="${cx}" cy="${cy}" r="5" class="hole" stroke="${color}" stroke-width="2.5"/>`
         : `<circle cx="${cx}" cy="${cy}" r="${isHead ? 6.5 : 5.5}" fill="${color}" class="ring" stroke-width="2"/>`,
@@ -353,32 +362,47 @@ export function graphSvg(o: GraphOptions): { svg: string; height: number } {
       const label = clipText(p.text, 11, 160)
       const w = textWidth(label, 11) + 12
       if (px + w > width - 80) break
-      parts.push(
+      put(
         `<rect x="${px}" y="${pillY}" width="${w}" height="17" rx="8.5" fill="${p.fill}"${p.stroke ? ` stroke="${p.stroke}" stroke-width="1.2"` : ''}/>`,
       )
-      parts.push(`<text x="${px + 6}" y="${pillY + 12.5}" font-size="11" font-weight="600" fill="${p.color}">${xml(label)}</text>`)
+      put(`<text x="${px + 6}" y="${pillY + 12.5}" font-size="11" font-weight="600" fill="${p.color}">${xml(label)}</text>`)
       px += w + 4
     }
     const subject = clipText(c.subject || '（メッセージなし）', 14, width - px - 10)
-    parts.push(
+    put(
       `<text x="${px}" y="${cy - 5}" class="t" font-size="14"${c.hash === selected ? ' font-weight="700"' : ''}${isMerge ? ' opacity=".7"' : ''}>${xml(subject)}</text>`,
     )
     const meta = `${isMerge ? '合流 ・ ' : ''}${c.author} ・ ${relativeTime(c.time, now)} ・ ${c.hash.slice(0, 7)}`
-    parts.push(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)
+    put(`<text x="${textX}" y="${cy + 13}" class="m" font-size="12">${xml(clipText(meta, 12, width - textX - 10))}</text>`)
   })
 
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="${FONT}">` +
-    `<style>${STYLE}</style>${parts.join('')}</svg>`
-  return { svg, height }
+  return { parts, width, height }
 }
 
-/** SVG の長さ制限に収まるまで、表示する件数を減らす */
-export function fitGraph(o: GraphOptions): { svg: string; height: number; shown: number } {
-  let n = o.commits.length
-  for (;;) {
-    const out = graphSvg({ ...o, commits: o.commits.slice(0, n) })
-    if (out.svg.length <= SVG_LIMIT || n <= 1) return { ...out, shown: n }
-    n = Math.floor(n * 0.8)
-  }
+/** 地図の縦の一部（from から height px ぶん）を 1 枚の SVG にする */
+function toSvg(parts: Part[], width: number, from: number, height: number): string {
+  const inside = parts.filter(p => p.to >= from && p.from <= from + height)
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 ${from} ${width} ${height}" font-family="${FONT}">` +
+    `<style>${STYLE}</style>${inside.map(p => p.svg).join('')}</svg>`
+  )
+}
+
+/** 地図全体を 1 枚の SVG にする */
+export function graphSvg(o: GraphOptions): { svg: string; height: number } {
+  const { parts, width, height } = draw(o)
+  return { svg: toSvg(parts, width, 0, height), height }
+}
+
+/** 1 枚の画像にまとめる行数。画面側には画像の高さ（4096px）と長さ（SVG_LIMIT）の上限がある */
+export const CHUNK_ROWS = 20
+
+/** 地図を上から順に何枚かの SVG に分ける。すき間なく縦に並べると 1 枚の図になる */
+export function graphChunks(o: GraphOptions): { svg: string; width: number; height: number }[] {
+  const { parts, width, height } = draw(o)
+  const step = CHUNK_ROWS * ROW
+  return Array.from({ length: Math.ceil(height / step) }, (_, i) => {
+    const h = Math.min(step, height - i * step)
+    return { svg: toSvg(parts, width, i * step, h), width, height: h }
+  })
 }

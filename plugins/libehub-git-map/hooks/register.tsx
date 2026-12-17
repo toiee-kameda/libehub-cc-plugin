@@ -10,7 +10,7 @@ import type { Change, Commit, Detail, Snapshot } from '../types'
 import {
   LOG_FORMAT,
   changeLabel,
-  fitGraph,
+  graphChunks,
   fullDate,
   laneColor,
   parseLog,
@@ -23,6 +23,8 @@ const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
 const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
+// 選択リストに入れられる上限（これを超えると画面全体が表示されなくなる）
+const MAX_OPTIONS = 64
 
 const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-1' })
 const selected = atom({ plugin: 'libehub-git-map', key: 'selected' } as const, '')
@@ -175,7 +177,7 @@ const GUIDE = `
 - **点線の丸** … まだ記録していない変更です。ファイルは保存されていますが、セーブポイントはまだ作っていません。
 
 記録にマウスを乗せると、くわしい内容が表示されます。
-このペインから Git を操作することはありません。何かしたいときは、下の「Claude に頼む」ボタンで依頼文を入れて送信してください。
+このペインから Git を操作することはありません。何かしたいときは、「Claude に頼む」ボタンで依頼文を入れて送信してください。
 `.trim()
 
 // ---------------------------------------------------------------------------
@@ -254,7 +256,7 @@ export const register: Register = on => {
     const sel = await read($, selected)
     const info = await read($, detail)
     const guide = await read($, showGuide)
-    const columns = e.viewport?.columns ?? 80
+    const columns = e.props.bodyColumns || e.viewport?.columns || 80
 
     const header = (
       <Box key="header" justifyContent="space-between" alignItems="center">
@@ -354,15 +356,22 @@ export const register: Register = on => {
     let graph
     if (Svg) {
       const width = Math.max(360, Math.min(1400, columns * 8 - 24))
-      const fit = fitGraph({ commits, changes: changes.length, selected: sel, width })
+      const chunks = graphChunks({ commits, changes: changes.length, selected: sel, width })
+      // 大きさを指定しないと、記録が多いときに全体が小さく縮んで読めなくなる。
+      // 原寸の画像をすき間なく縦に並べ、ペインをスクロールして読めるようにする
       graph = (
-        <Box key="graph" flexDirection="column" gap={0.5}>
-          <Svg
-            source={fit.svg}
-            alt={`Git の記録 ${fit.shown} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」`}
-            isInteractive
-          />
-          {fit.shown < commits.length && <Text dimColor size="caption">新しい順に {fit.shown} 件を表示しています</Text>}
+        <Box key="graph" flexDirection="column">
+          {chunks.map((k, i) => (
+            <Svg
+              key={`graph:${i}`}
+              source={k.svg}
+              width={k.width}
+              height={k.height}
+              alt={i === 0 ? `Git の記録 ${commits.length} 件を線でつないだ図。最新は「${commits[0]?.subject ?? ''}」` : `図の続き（${i + 1}）`}
+              isInteractive
+            />
+          ))}
+          {commits.length >= MAX_COMMITS && <Text dimColor size="caption">新しい順に {MAX_COMMITS} 件を表示しています</Text>}
         </Box>
       )
     } else {
@@ -388,6 +397,8 @@ export const register: Register = on => {
     }
 
     // --- 記録を詳しく見る ---
+    // 選択リストは、選んでいる記録の前後を切り出す（↑↓ボタンで全件をたどれる）
+    const from = Math.max(0, Math.min(idx - MAX_OPTIONS / 2, commits.length - MAX_OPTIONS))
     const short = picked?.hash.slice(0, 7) ?? ''
     const detailBox = (
       <Box key="detail" flexDirection="column" gap={0.5}>
@@ -398,7 +409,7 @@ export const register: Register = on => {
               key="pick"
               label="記録を選ぶ"
               value={sel || undefined}
-              options={commits.map(c => ({ value: c.hash, label: `${relativeTime(c.time)}　${c.subject}` }))}
+              options={commits.slice(from, from + MAX_OPTIONS).map(c => ({ value: c.hash, label: `${relativeTime(c.time)}　${c.subject}` }))}
               onSelect={(hash: string) => void select($, hash)}
             />
           )}
@@ -474,9 +485,9 @@ export const register: Register = on => {
         {header}
         {guideBox}
         {statusCard}
-        {graph}
         {detailBox}
         {askBox}
+        {graph}
       </Box>
     )
   })

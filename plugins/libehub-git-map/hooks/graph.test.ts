@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Commit } from '../types'
-import { SVG_LIMIT, fitGraph, graphSvg, layout, parseLog, parseRefs, parseStatus, relativeTime, xml } from './graph'
+import { SVG_LIMIT, graphChunks, graphSvg, layout, parseLog, parseRefs, parseStatus, relativeTime, xml } from './graph'
 
 const c = (hash: string, parents: string[], subject = ''): Commit => ({ hash, parents, refs: [], author: 'テスト', time: 0, subject })
 
@@ -76,7 +76,9 @@ test('記録が多くても SVG の長さ制限に収まる', () => {
     const parents = i < 399 ? [`h${i + 1}`, ...(i % 7 === 0 && i < 390 ? [`h${i + 5}`] : [])] : []
     many.push({ ...c(`h${i}`, parents, `とても長い日本語のコミットメッセージ ${i} `.repeat(3)), refs: [{ kind: 'tag', name: `v${i}` }] })
   }
-  const fit = fitGraph({ commits: many, changes: 3, width: 900 })
-  expect(fit.svg.length <= SVG_LIMIT).toBe(true)
-  expect(fit.shown > 0).toBe(true)
+  const chunks = graphChunks({ commits: many, changes: 3, width: 900 })
+  expect(chunks.every(k => k.svg.length <= SVG_LIMIT && k.height <= 4096)).toBe(true)
+  // 分けても、全部の記録がどこかの画像に入っている
+  const all = chunks.map(k => k.svg).join('')
+  expect(many.every(m => all.includes(m.hash.slice(0, 7)))).toBe(true)
 })

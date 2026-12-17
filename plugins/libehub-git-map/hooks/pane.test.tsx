@@ -22,7 +22,7 @@ const LOG = [
   .join('\n')
 
 /** git の各コマンドに、それらしい出力を返す */
-function fakeGit(argv: readonly string[], isRepo: boolean) {
+function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG) {
   const args = argv.slice(5) // git -c ... -c ... を除く
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
   if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
@@ -36,7 +36,7 @@ function fakeGit(argv: readonly string[], isRepo: boolean) {
     case 'remote':
       return ok('origin\n')
     case 'log':
-      return ok(LOG + '\n')
+      return ok(log + '\n')
     case 'rev-list':
       return ok('0\t0\n')
     default:
@@ -44,12 +44,12 @@ function fakeGit(argv: readonly string[], isRepo: boolean) {
   }
 }
 
-async function setup($: any, on: any, isRepo: boolean) {
+async function setup($: any, on: any, isRepo: boolean, log?: string) {
   on('command.register', () => ({ value: { command: 'git-map' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo))
+  on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'git-map', args: '' })
   // 読み込みが終わるのを少し待つ
@@ -62,6 +62,19 @@ test('デスクトップでは線の図（SVG）と日本語の状態を表示�
   expect((await ui.find({ type: 'Text', text: /ブランチ「main」/ }))?.text).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /まだ記録していない変更が 1 件/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('記録が多くても、地図は縮めずに原寸の大きさで表示する', async ($, on) => {
+  const long = Array.from({ length: 100 }, (_, i) =>
+    [`c${i}`, i < 99 ? `c${i + 1}` : '', i === 0 ? 'HEAD -> main' : '', '山田', String(1700000000 - i), `記録 ${i}`].join('\x1f'),
+  ).join('\n')
+  await setup($, on, true, long)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svgs: any[] = await ui.findAll({ type: 'Svg' })
+  // 100 件 + まだ記録していない変更の 1 行 = 101 行 × 44px
+  expect(svgs.reduce((sum, k) => sum + k.props.height, 0)).toBe(101 * 44)
+  expect(svgs.every(k => k.props.width > 0 && k.props.height <= 4096)).toBe(true)
   await ui.unmount()
 })
 
