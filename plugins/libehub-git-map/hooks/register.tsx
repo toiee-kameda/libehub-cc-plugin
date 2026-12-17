@@ -28,7 +28,6 @@ const MAX_BRANCHES = 50
 const LINK_WIDTH = 80
 
 const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-3' })
-const showGuide = atom({ plugin: 'libehub-git-map', key: 'showGuide' } as const, false)
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
 let running: Promise<void> | null = null
@@ -199,28 +198,6 @@ function syncText(s: Extract<Snapshot, { status: 'ok' }>): string {
   return parts.join('、') + 'あります'
 }
 
-const GUIDE = `
-**信号の見方**
-
-- **🟢 安全** … 変更はすべてコミット済みで、リモート（GitHub など）にもアップロード（プッシュ）済みです。
-- **🟡 要注意** … 未コミットの変更か、まだアップロード（プッシュ）していないコミットがあります。**どのブランチにあっても**数えます。作業の区切りで Claude に「変更をコミットして、プッシュして」と頼みましょう。
-- **🔴 対処が必要** … 手元とリモートで、別々のコミットが進んでいます。Claude に「リモートの変更をプルしてから、プッシュして」と頼んでください。
-
-**この図の見方**
-
-- **● 点** … 1 回ぶんの「コミット（変更の記録）」です。ゲームのセーブポイントのようなものです。上ほど新しく、下ほど古いコミットです。
-- **線** … コミットのつながりです。色ちがいの線は「ブランチ（作業の流れ）」で、メインのブランチから枝分かれして別の作業を進めていることを表します。
-- **○ 白抜きの点** … 「マージ（合流）」です。枝分かれしたブランチを別のブランチにまとめたコミットです。
-- **● いまここ（オレンジのラベル）** … いまチェックアウトしている場所（HEAD）です。あなた（と Claude）はここで作業しています。
-- **色つきのラベル** … ブランチの名前です。**☁** が付いていたら、リモート（GitHub など）にも同じ位置のブランチがあります。
-- **☁ 枠だけのラベル** … リモートにだけあるブランチ（リモートブランチ）です。
-- **◆ 黄色のラベル** … 「タグ」。「v1.0」のように、大事なコミットに付けた名札です。
-- **点線の丸** … 未コミットの変更です。ファイルは保存されていますが、まだコミットしていません。
-
-コミットにマウスを乗せると、コミットメッセージの全文が表示されます。行の右の **GitHub ↗** を押すと、そのコミットのページが開きます（アップロード（プッシュ）済みのコミットだけ）。
-このペインは見るだけで、Git を操作することはありません。操作したいときは、入力欄から Claude に「変更をコミットして」「GitHub にプッシュして」のように頼んでください。
-`.trim()
-
 // ---------------------------------------------------------------------------
 // フック
 // ---------------------------------------------------------------------------
@@ -297,9 +274,7 @@ export const register: Register = on => {
     const el = $.ui.resolve(e)
     const { Box, Text, Button, Link } = el
     const Svg = e.surface !== 'terminal' && 'Svg' in el ? el.Svg : undefined
-    const Markdown = 'Markdown' in el ? el.Markdown : undefined
     const snap = await read($, snapshot)
-    const guide = await read($, showGuide)
     const columns = e.props.bodyColumns || e.viewport?.columns || 80
 
     const header = (
@@ -308,25 +283,12 @@ export const register: Register = on => {
           🗺 {TITLE}
         </Text>
         <Box gap={1}>
-          <Button key="guide" hotkey="h" onPress={() => void update($, showGuide, g => !g)}>
-            {guide ? '見方を閉じる' : '❓ 見方'}
-          </Button>
           <Button key="refresh" hotkey="r" onPress={() => void refresh($)}>
             🔄 最新にする
           </Button>
         </Box>
       </Box>
     )
-
-    const guideBox =
-      guide &&
-      (Markdown ? (
-        <Box key="guide-box" borderStyle="round" padding={1}>
-          <Markdown text={GUIDE} />
-        </Box>
-      ) : (
-        <Text key="guide-box">{GUIDE.replace(/\*\*/g, '')}</Text>
-      ))
 
     // --- 読み込み中・Git でないフォルダ ---
     if (snap.status === 'loading') {
@@ -341,7 +303,6 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1}>
           {header}
-          {guideBox}
           <Text>{snap.message}</Text>
           <Text dimColor>
             Git は、ファイルの変更を「コミット（変更の記録）」として残しておく仕組みです。いつ・誰が・何を変えたかを後から見返したり、前の状態に戻したりできます。Git を使い始めるときは、Claude に「このフォルダで git init して」と頼んでください。
@@ -462,7 +423,6 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         {header}
-        {guideBox}
         {statusCard}
         {graph}
       </Box>

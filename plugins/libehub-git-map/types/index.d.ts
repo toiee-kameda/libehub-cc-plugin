@@ -61,7 +61,6 @@ declare module 'claude-code' {
   interface PluginState {
     'libehub-git-map': {
       snapshot: Shaped<Snapshot>
-      showGuide: boolean
     }
   }
 }
