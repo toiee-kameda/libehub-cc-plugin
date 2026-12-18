@@ -35,6 +35,8 @@ const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, {
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
 let running: Promise<void> | null = null
 let again = false
+// git を実行するフォルダ（読み込みのたびに、会話のプロジェクトのフォルダを読み直す）
+let here: string | undefined
 
 // ---------------------------------------------------------------------------
 // git の実行（読み取りだけ）
@@ -44,6 +46,7 @@ async function git($: EngineInterface, args: string[]) {
   try {
     // 日本語のファイル名をそのまま表示するため quotepath を切る
     return await $.process.run(['git', '-c', 'core.quotepath=false', '-c', 'color.ui=false', ...args], {
+      cwd: here,
       env: { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     })
   } catch (err) {
@@ -71,6 +74,10 @@ function refresh($: EngineInterface): Promise<void> {
 }
 
 async function load($: EngineInterface) {
+  // 会話の中で Claude がコマンドで別のフォルダ（worktree など）へ移っても、
+  // プロジェクトのフォルダの Git を見る。いまいるフォルダで見ると、Zed などで
+  // ブランチを切り替えても地図が変わらなくなる
+  here = await $.session.root().catch(() => undefined)
   const inside = await git($, ['rev-parse', '--is-inside-work-tree'])
   if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
     const noGit = inside.exitCode === 127

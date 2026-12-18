@@ -360,3 +360,36 @@ test('しばらくフェッチしていなければ、確認（フェッチ）�
   expect((await band.find({ type: 'Text', text: /頼み方の例：「リモートを確認して（フェッチして）」/ }))?.text).toBeDefined()
   await band.unmount()
 })
+
+test('Claude がコマンドで worktree に移っても、プロジェクトのフォルダのブランチを表示し、切り替えを最新にするで反映する', async ($, on) => {
+  let branch = 'main'
+  const cwds = new Set<string | undefined>()
+  on('command.register', () => ({ value: { command: 'git-map' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  // シェルの cd で、いまいるフォルダだけが worktree に移った状態
+  on('session.cwd', () => ({ value: '/repo/.claude/worktrees/wt' }))
+  on('session.root', () => ({ value: '/repo' }))
+  on('process.run', (_: unknown, e: { argv: readonly string[]; init?: { cwd?: string } }) => {
+    cwds.add(e.init?.cwd)
+    // worktree はブランチの外にいる。プロジェクトのフォルダはいまのブランチ
+    const inRoot = e.init?.cwd === '/repo'
+    const args = e.argv.slice(5)
+    if (args[0] === 'branch') return { value: { exitCode: 0, stdout: inRoot ? `${branch}\n` : '', stderr: '', isStdoutTruncated: false } }
+    return fakeGit(e.argv, true)
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'git-map', args: '' })
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /いま作業している場所：ブランチ「main」/ }))?.text).toBeDefined()
+  expect([...cwds]).toEqual(['/repo'])
+  // エディタでブランチを切り替えてから「最新にする」を押すと、地図に反映される
+  branch = 'feature'
+  await pane.press({ key: 'refresh' })
+  expect((await pane.find({ type: 'Text', text: /いま作業している場所：ブランチ「feature」/ }))?.text).toBeDefined()
+  branch = 'main'
+  await pane.press({ key: 'refresh' })
+  expect((await pane.find({ type: 'Text', text: /いま作業している場所：ブランチ「main」/ }))?.text).toBeDefined()
+  await pane.unmount()
+})
