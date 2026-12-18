@@ -7,7 +7,7 @@
 
 | プラグイン | 内容 |
 |---|---|
-| [**libehub-git-map**](plugins/libehub-git-map/)（Git の歴史マップ） | Git の記録を、線でつないだ地図として会話の横に表示します。見るだけで、Git の中身は変えません |
+| [**libehub-git-map**](plugins/libehub-git-map/)（Git の歴史マップ） | Git の記録を、線でつないだ地図として会話の横に表示します。見るだけで、Git 操作ボタンはなし。その代わり、Claudeへの依頼ヒントを表示します |
 
 <p align="center">
   <img src="plugins/libehub-git-map/assets/preview.svg" alt="Git の歴史マップの表示例" width="640">
@@ -26,20 +26,13 @@
 
 3. 一覧から使いたいプラグインを選んで **Add plugin**（追加）を押します
 
-### ターミナル版の Claude Code の場合
-
-```
-/plugin install libehub-git-map --marketplace toiee-kameda/libehub-cc-plugin
-```
-
-`Add marketplace?` と聞かれたら `y`、続けてインストール先を Enter で選びます。
 
 ### 更新・削除
 
-```
-/plugin marketplace update libehub-cc-plugin
-/plugin uninstall libehub-git-map
-```
+プラグイン機能で「libehub git」で検索してください。
+
+- 更新 : プラグインの更新ボタンを押してください
+- 削除したい時 : マーケットプレイスごと削除するか、特定のプラグインを選んで削除できます
 
 ## このリポジトリの構成
 
