@@ -32,6 +32,12 @@ export type BranchSync = {
   onRemote: boolean
 }
 
+/** 途中で止まっている操作 */
+export type Operation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+
+/** ほかの作業場所（worktree）1 つ */
+export type OtherWorktree = { path: string; branch: string | null }
+
 /** ペインが表示する Git の状態ひとまとまり */
 export type Snapshot =
   | { status: 'loading' }
@@ -58,6 +64,22 @@ export type Snapshot =
       unpushedTotal: number
       /** まだアップロードしていない記録があるブランチ（いまいるブランチも含む） */
       branches: BranchSync[]
+      /** 途中で止まっているマージ・リベースなど。なければ null */
+      operation: Operation | null
+      /** リモートで削除された追跡先（例：origin/feature）。なければ null */
+      upstreamGone: string | null
+      /** ブランチの外（detached HEAD）にいるとき、どのブランチ・タグにも入っていないコミットの数 */
+      orphans: number
+      /** いまのフォルダが作業用のコピー（git worktree add で作ったもの）か */
+      linkedWorktree: boolean
+      /** ほかの作業場所（worktree） */
+      otherWorktrees: OtherWorktree[]
+      /** リモートの既定のブランチ名（例：main）。わからなければ null */
+      defaultBranch: string | null
+      /** 一時保存（stash）の数 */
+      stashes: number
+      /** 最後にリモートを確認（フェッチ）した時刻（ミリ秒）。わからなければ null */
+      fetchedAt: number | null
       loadedAt: number
     }
 

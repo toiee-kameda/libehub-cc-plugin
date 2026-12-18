@@ -29,13 +29,23 @@ type Repo = {
   /** `git status --porcelain` の出力 */
   status?: string
   /** 手元のブランチ：名前 → 追いかけているネット上のブランチと、未アップロードの数 */
-  heads?: Record<string, { upstream?: string; unpushed: number }>
+  heads?: Record<string, { upstream?: string; unpushed: number; gone?: boolean }>
   /** ネット上にあるブランチ */
   remoteRefs?: string[]
   /** リモートだけにあるコミット（`rev-list` の出力） */
   remoteOnly?: string
   /** `git remote` の出力（リモートの名前） */
   remotes?: string
+  /** 途中で止まっている操作の目印（MERGE_HEAD など） */
+  op?: string
+  /** いまのブランチに追跡先がない（`@{u}` が失敗する） */
+  noUpstream?: boolean
+  /** 作業用のコピー（worktree）の中にいる */
+  linked?: boolean
+  /** `git worktree list --porcelain` の出力 */
+  worktrees?: string
+  /** あるファイル：パス → 更新時刻（ミリ秒） */
+  files?: Record<string, number>
 }
 
 const DEFAULT_REPO: Repo = { heads: { main: { upstream: 'origin/main', unpushed: 0 } }, remoteRefs: ['origin/main'] }
@@ -45,10 +55,24 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
   const args = argv.slice(5) // git -c ... -c ... を除く
   const heads = repo.heads ?? {}
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
+  const fail = { value: { exitCode: 128, stdout: '', stderr: 'fatal', isStdoutTruncated: false } }
   if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
   switch (args[0]) {
-    case 'rev-parse':
-      return args[1] === '--is-inside-work-tree' ? ok('true\n') : ok('origin/main\n')
+    case 'rev-parse': {
+      if (args[1] === '--is-inside-work-tree') return ok('true\n')
+      if (args.includes('--verify')) return args.at(-1) === repo.op ? ok('c'.repeat(40) + '\n') : fail
+      if (args.includes('--git-dir')) {
+        return ok(repo.linked ? '/repo/.git/worktrees/wt\n/repo/.git\n/wt\n' : '/repo/.git\n/repo/.git\n/repo\n')
+      }
+      if (args.includes('--path-format=absolute')) {
+        const gitDir = repo.linked ? '/repo/.git/worktrees/wt' : '/repo/.git'
+        const out = args.flatMap((a, i) => (args[i - 1] === '--git-path' ? [`${gitDir}/${a}`] : a === '--git-common-dir' ? ['/repo/.git'] : []))
+        return ok(out.join('\n') + '\n')
+      }
+      return repo.noUpstream ? fail : ok('origin/main\n')
+    }
+    case 'worktree':
+      return ok(repo.worktrees ?? `worktree /repo\nHEAD ${'b'.repeat(40)}\nbranch refs/heads/main\n`)
     case 'branch':
       return ok('main\n')
     case 'status':
@@ -59,9 +83,10 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
       return ok(log + '\n')
     case 'for-each-ref':
       return args.includes('refs/heads')
-        ? ok(Object.entries(heads).map(([n, h]) => `${n}\t${h.upstream ?? ''}\n`).join(''))
+        ? ok(Object.entries(heads).map(([n, h]) => `${n}\t${h.upstream ?? ''}\t${h.gone ? '[gone]' : ''}\n`).join(''))
         : ok((repo.remoteRefs ?? []).map(r => r + '\n').join(''))
     case 'rev-list':
+      if (args.includes('--walk-reflogs')) return fail
       if (args.includes('--count') && args.includes('--branches')) {
         return ok(`${Object.values(heads).reduce((sum, h) => sum + h.unpushed, 0)}\n`)
       }
@@ -83,6 +108,10 @@ async function setup($: any, on: any, isRepo: boolean, log?: string, unpushed?: 
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('process.run', (_: unknown, e: { argv: readonly string[] }) => fakeGit(e.argv, isRepo, log, unpushed, repo))
+  on('fs.stat', (_: unknown, e: { path: string }) => {
+    const mtimeMs = repo?.files?.[e.path]
+    return mtimeMs === undefined ? { deny: 'ENOENT' } : { value: { kind: 'file', size: 0, mtimeMs, isLink: false, version: 1 } }
+  })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ command: 'git-map', args: '' })
   // 読み込みが終わるのを少し待つ
@@ -213,14 +242,15 @@ test('すべて記録・アップロード済みなら 🟢 の信号を出す',
   await ui.unmount()
 })
 
-test('手元とネット上が分かれていたら 🔴 の信号を出し、ペインで頼み方を伝える', async ($, on) => {
+test('手元とネット上が分かれていたら 🔴 の信号を出し、帯とペインで頼み方を伝える', async ($, on) => {
   const repo = { ...DEFAULT_REPO, status: '', ahead: 2, behind: 2, heads: { main: { upstream: 'origin/main', unpushed: 2 } } }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect((await band.find({ type: 'Text', text: /^🔴 手元とリモートのコミットが分かれています$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /頼み方の例：「リモートの変更をプルして、プッシュして」/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await pane.find({ type: 'Text', text: /リモートの変更をプルしてから、プッシュして/ }))?.text).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /Claude への頼み方の例/ }))?.text).toBeDefined()
   await pane.unmount()
 })
 
@@ -235,7 +265,8 @@ test('いまいないブランチのアップロード忘れも、帯とペイ�
   }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await band.find({ type: 'Text', text: /^🟡 まだアップロード（プッシュ）していないコミットがあります$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^🟡 ほかのブランチに、まだアップロード（プッシュ）していないコミットがあります$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /頼み方の例：「ブランチ「claude\/astro-starlight」もプッシュして」/ }))?.text).toBeDefined()
   expect((await band.find({ type: 'Text', text: /未アップロード（プッシュ） 2 件（ブランチ「claude\/astro-starlight」を含む）/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -276,4 +307,50 @@ test('画面がまだないときは、つながったあとで地図を開き�
   expect(opens).toBe(1)
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
   expect(opens).toBe(2)
+})
+
+test('マージが途中で止まっていたら 🔴 の信号と、続けるか取り消すかの頼み方を出す', async ($, on) => {
+  await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: 'UU index.html\n', op: 'MERGE_HEAD' })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^🔴 マージ（合流）が途中で止まっています$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /続けるか取り消すか一緒に決めて/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('リベース中のフォルダ（rebase-merge）があれば、リベースが途中だと知らせる', async ($, on) => {
+  await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: '', files: { '/repo/.git/rebase-merge': 1 } })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^🔴 リベース（付け替え）が途中で止まっています$/ }))?.text).toBeDefined()
+  await band.unmount()
+})
+
+test('作業用のコピー（worktree）では、ペインで知らせ、ほかの作業場所のブランチはプッシュを頼まない', async ($, on) => {
+  const repo: Repo = {
+    status: '',
+    linked: true,
+    heads: {
+      main: { upstream: 'origin/main', unpushed: 1 },
+      'claude/topic': { upstream: 'origin/claude/topic', unpushed: 0 },
+    },
+    remoteRefs: ['origin/main', 'origin/claude/topic'],
+    worktrees: `worktree /repo\nHEAD ${'b'.repeat(40)}\nbranch refs/heads/main\n\nworktree /wt\nHEAD ${'b'.repeat(40)}\nbranch refs/heads/claude/topic\n`,
+  }
+  await setup($, on, true, undefined, undefined, repo)
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  // いまいるのは main（作り物の git は常に main と答える）なので、未プッシュは「いまのブランチ」側に入る
+  expect((await band.find({ type: 'Text', text: /作業用のコピー（worktree）で作業中/ }))?.text).toBeDefined()
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /作業用のコピー（worktree）で作業しています/ }))?.text).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /ほかの作業場所（worktree）が 1 個あります/ }))?.text).toBeDefined()
+  await pane.unmount()
+})
+
+test('しばらくフェッチしていなければ、確認（フェッチ）を促す', async ($, on) => {
+  const old = Date.now() - 3 * 24 * 60 * 60 * 1000
+  await setup($, on, true, undefined, undefined, { ...DEFAULT_REPO, status: '', files: { '/repo/.git/FETCH_HEAD': old } })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text', text: /^🟡 しばらくリモートを確認（フェッチ）していません$/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /頼み方の例：「リモートを確認して（フェッチして）」/ }))?.text).toBeDefined()
+  await band.unmount()
 })

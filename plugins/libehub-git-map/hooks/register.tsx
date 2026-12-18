@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BranchSync, Change, Commit, Snapshot } from '../types'
+import type { BranchSync, Change, Commit, Operation, OtherWorktree, Snapshot } from '../types'
 import {
   COLORS,
   LOG_FORMAT,
@@ -17,7 +17,7 @@ import {
   placeOf,
   relativeTime,
 } from './graph'
-import { branchLine, otherBranches, signalOf } from './signal'
+import { branchLine, busyBranches, otherBranches, signalOf } from './signal'
 
 const PLUGIN = 'libehub-git-map'
 const PANE = 'libehub-git-map'
@@ -28,7 +28,7 @@ const MAX_BRANCHES = 50
 // 行の右に置くリンク（「a541af1 ↗」のようなコミット ID）のぶんの幅（px）
 const LINK_WIDTH = 80
 
-const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-4' })
+const snapshot = atom({ plugin: 'libehub-git-map', key: 'snapshot' } as const, { status: 'loading' } as Snapshot, { shape: 'snapshot-5' })
 
 // 読み込みが重ならないようにする（読み込み中に頼まれたら、終わってからもう一度だけ読む）
 let running: Promise<void> | null = null
@@ -137,7 +137,15 @@ async function load($: EngineInterface) {
     only(['--remotes', '--not', '--branches', 'HEAD']),
   ])
 
-  const { unpushedTotal, branches } = await branchSync($, remotes)
+  const [{ unpushedTotal, branches, upstreamGone }, operation, worktrees, defaultBranch, stashes, fetchedAt, orphans] = await Promise.all([
+    branchSync($, remotes, branch),
+    operationOf($),
+    worktreesOf($),
+    defaultBranchOf($, remotes),
+    stashCount($),
+    fetchedAtOf($, remotes),
+    branch ? Promise.resolve(0) : orphanCount($),
+  ])
 
   await update($, snapshot, (): Snapshot => ({
     status: 'ok',
@@ -154,6 +162,14 @@ async function load($: EngineInterface) {
     ahead,
     behind,
     remotes,
+    operation,
+    upstreamGone,
+    orphans,
+    linkedWorktree: worktrees.linked,
+    otherWorktrees: worktrees.others,
+    defaultBranch,
+    stashes,
+    fetchedAt,
     loadedAt: Date.now(),
   }))
 }
@@ -162,25 +178,33 @@ async function load($: EngineInterface) {
  * すべてのブランチについて、リモートのどこにもないコミットを数える。
  * いまいるブランチだけを見ていると、ほかのブランチのプッシュ忘れに気づけないため。
  */
-async function branchSync($: EngineInterface, remotes: string[]): Promise<{ unpushedTotal: number; branches: BranchSync[] }> {
+async function branchSync(
+  $: EngineInterface,
+  remotes: string[],
+  current: string | null,
+): Promise<{ unpushedTotal: number; branches: BranchSync[]; upstreamGone: string | null }> {
   // リモートがなければ、プッシュのしようがないので数えない
-  if (remotes.length === 0) return { unpushedTotal: 0, branches: [] }
+  if (remotes.length === 0) return { unpushedTotal: 0, branches: [], upstreamGone: null }
   const [heads, remoteRefs, total] = await Promise.all([
-    git($, ['for-each-ref', '--format=%(refname:short)%09%(upstream:short)', 'refs/heads']),
+    git($, ['for-each-ref', '--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)', 'refs/heads']),
     git($, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes']),
     git($, ['rev-list', '--count', '--branches', '--not', '--remotes']),
   ])
-  if (heads.exitCode !== 0 || total.exitCode !== 0) return { unpushedTotal: 0, branches: [] }
+  if (heads.exitCode !== 0 || total.exitCode !== 0) return { unpushedTotal: 0, branches: [], upstreamGone: null }
   const onRemote = new Set(lines(remoteRefs.stdout))
-  const list = lines(heads.stdout)
-    .slice(0, MAX_BRANCHES)
+  const all = lines(heads.stdout)
     .map(l => {
-      const [name = '', upstream = ''] = l.split('\t')
-      return { name, upstream: upstream || null }
+      const [name = '', upstream = '', track = ''] = l.split('\t')
+      return { name, upstream: upstream || null, gone: track.includes('gone') }
     })
     .filter(b => b.name)
+  // リモートで消されたブランチを追いかけている（プルリクエストのマージ後によくある）
+  const here = all.find(b => b.name === current)
+  const upstreamGone = here?.gone ? here.upstream : null
+  // いまいるブランチは、数が多くても必ず数える
+  const list = [...all.filter(b => b.name === current), ...all.filter(b => b.name !== current)].slice(0, MAX_BRANCHES)
   const counted = await Promise.all(
-    list.map(async (b): Promise<BranchSync> => {
+    list.map(async ({ gone: _gone, ...b }): Promise<BranchSync> => {
       const out = await git($, ['rev-list', '--count', `refs/heads/${b.name}`, '--not', '--remotes'])
       return {
         ...b,
@@ -189,7 +213,85 @@ async function branchSync($: EngineInterface, remotes: string[]): Promise<{ unpu
       }
     }),
   )
-  return { unpushedTotal: Number(total.stdout.trim()) || 0, branches: counted.filter(b => b.unpushed > 0) }
+  return { unpushedTotal: Number(total.stdout.trim()) || 0, branches: counted.filter(b => b.unpushed > 0), upstreamGone }
+}
+
+/** git が置くファイルの場所（worktree でも正しい場所）。調べられなければ空 */
+async function gitPaths($: EngineInterface, names: string[]): Promise<string[]> {
+  const out = await git($, ['rev-parse', '--path-format=absolute', ...names.flatMap(n => ['--git-path', n])])
+  return out.exitCode === 0 ? lines(out.stdout) : []
+}
+
+const exists = ($: EngineInterface, path: string) =>
+  $.fs.stat(path).then(
+    () => true,
+    () => false,
+  )
+
+/** マージ・リベースなどが途中で止まっていないか */
+async function operationOf($: EngineInterface): Promise<Operation | null> {
+  for (const p of await gitPaths($, ['rebase-merge', 'rebase-apply'])) if (await exists($, p)) return 'rebase'
+  const verify = async (ref: string) => (await git($, ['rev-parse', '-q', '--verify', ref])).exitCode === 0
+  if (await verify('MERGE_HEAD')) return 'merge'
+  if (await verify('CHERRY_PICK_HEAD')) return 'cherry-pick'
+  if (await verify('REVERT_HEAD')) return 'revert'
+  return null
+}
+
+/** いまの作業場所が作業用のコピー（worktree）か、ほかにどんな作業場所があるか */
+async function worktreesOf($: EngineInterface): Promise<{ linked: boolean; others: OtherWorktree[] }> {
+  const [dirs, list] = await Promise.all([
+    git($, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel']),
+    git($, ['worktree', 'list', '--porcelain']),
+  ])
+  const [gitDir, commonDir, top] = dirs.exitCode === 0 ? lines(dirs.stdout) : []
+  const linked = !!gitDir && !!commonDir && gitDir !== commonDir
+  if (list.exitCode !== 0) return { linked, others: [] }
+  const others: OtherWorktree[] = []
+  for (const block of list.stdout.split(/\n\s*\n/)) {
+    const rows = lines(block)
+    const path = rows.find(r => r.startsWith('worktree '))?.slice('worktree '.length)
+    // フォルダが消えて片付け待ちのもの、いまの作業場所は除く
+    if (!path || path === top || rows.some(r => r.startsWith('prunable'))) continue
+    const ref = rows.find(r => r.startsWith('branch '))?.slice('branch '.length)
+    others.push({ path, branch: ref ? ref.replace(/^refs\/heads\//, '') : null })
+  }
+  return { linked, others }
+}
+
+/** リモートの既定のブランチ（例：main） */
+async function defaultBranchOf($: EngineInterface, remotes: string[]): Promise<string | null> {
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0]
+  if (!remote) return null
+  const out = await git($, ['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`])
+  const name = out.exitCode === 0 ? out.stdout.trim() : ''
+  return name.startsWith(`${remote}/`) ? name.slice(remote.length + 1) : null
+}
+
+async function stashCount($: EngineInterface): Promise<number> {
+  const out = await git($, ['rev-list', '--walk-reflogs', '--count', 'refs/stash'])
+  return out.exitCode === 0 ? Number(out.stdout.trim()) || 0 : 0
+}
+
+/** ブランチの外にいるとき、どのブランチ・タグにも入っていないコミットの数（切り替えると見失う） */
+async function orphanCount($: EngineInterface): Promise<number> {
+  const out = await git($, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes', '--tags'])
+  return out.exitCode === 0 ? Number(out.stdout.trim()) || 0 : 0
+}
+
+/**
+ * 最後にリモートを確認（フェッチ）した時刻。
+ * FETCH_HEAD は作業場所（worktree）ごとにできるので、元のフォルダのものと新しいほうを使う
+ */
+async function fetchedAtOf($: EngineInterface, remotes: string[]): Promise<number | null> {
+  if (remotes.length === 0) return null
+  const dirs = await git($, ['rev-parse', '--path-format=absolute', '--git-path', 'FETCH_HEAD', '--git-common-dir'])
+  if (dirs.exitCode !== 0) return null
+  const [own, common] = lines(dirs.stdout)
+  const paths = [own, common && `${common}/FETCH_HEAD`].filter((p): p is string => !!p)
+  const times = await Promise.all(paths.map(p => $.fs.stat(p).then(s => s.mtimeMs, () => 0)))
+  const latest = Math.max(0, ...times)
+  return latest > 0 ? latest : null
 }
 
 async function openPane($: EngineInterface) {
@@ -204,10 +306,12 @@ async function openPane($: EngineInterface) {
 
 function syncText(s: Extract<Snapshot, { status: 'ok' }>): string {
   if (s.remotes.length === 0) return 'リモートリポジトリ（GitHub など）とつながっていません（このパソコンの中だけのコミットです）'
+  if (s.upstreamGone) return `追いかけていたリモートのブランチ（${s.upstreamGone}）は、リモートで削除されています`
+  if (!s.branch) return 'ブランチの外にいるため、リモートとは比べていません'
   if (!s.upstream) return 'このブランチは、まだリモート（GitHub など）にアップロード（プッシュ）されていません'
   if (s.ahead === 0 && s.behind === 0) return `リモート（${s.upstream}）と同じ状態です`
   if (s.ahead > 0 && s.behind > 0) {
-    return `手元とリモート（${s.upstream}）で、別々のコミットが進んでいます（手元だけに ${s.ahead} 件、リモートだけに ${s.behind} 件）。Claude に「リモートの変更をプルしてから、プッシュして」と頼むと整えてもらえます`
+    return `手元とリモート（${s.upstream}）で、別々のコミットが進んでいます（手元だけに ${s.ahead} 件、リモートだけに ${s.behind} 件）`
   }
   const parts: string[] = []
   if (s.ahead > 0) parts.push(`まだアップロード（プッシュ）していないコミットが ${s.ahead} 件`)
@@ -266,7 +370,8 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const signal = signalOf(snap)
     const where = snap.branch ? `ブランチ「${snap.branch}」` : 'detached HEAD（ブランチの外）'
-    const rest = [where, ...(signal?.notes ?? [])].join(' ・ ')
+    const ask = signal?.ask ? [`頼み方の例：「${signal.ask}」`] : []
+    const rest = [where, ...(signal?.notes ?? []), ...ask].join(' ・ ')
     return (
       <Box gap={1} alignItems="center" justifyContent="space-between">
         <Text wrap="truncate-end">
@@ -340,6 +445,7 @@ export const register: Register = on => {
 
     const signal = signalOf(snap)
     const others = snap.status === 'ok' ? otherBranches(snap) : []
+    const busy = snap.status === 'ok' ? busyBranches(snap) : new Set<string>()
     const statusCard = (
       <Box key="status" flexDirection="column" borderStyle="round" paddingX={1} paddingY={0.5} gap={0.5}>
         {signal && (
@@ -351,6 +457,14 @@ export const register: Register = on => {
           📍 いま作業している場所：
           <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定のコミット（detached HEAD）'}</Text>
         </Text>
+        {signal?.ask && (
+          <Text key="ask">
+            💬 Claude への頼み方の例：<Text weight="semibold">「{signal.ask}」</Text>
+          </Text>
+        )}
+        {snap.status === 'ok' && snap.linkedWorktree && (
+          <Text key="worktree">🗂 作業用のコピー（worktree）で作業しています。元のフォルダとは別の場所です</Text>
+        )}
         <Text>{changeSummary}</Text>
         {snap.status === 'ok' && <Text>☁ {syncText(snap)}</Text>}
         {others.length > 0 && (
@@ -359,10 +473,26 @@ export const register: Register = on => {
             {others.map(b => (
               <Text key={`branch:${b.name}`} wrap="truncate-end">
                 {'　・'}
-                {branchLine(b)}
+                {branchLine(b, busy.has(b.name))}
               </Text>
             ))}
           </Box>
+        )}
+        {snap.status === 'ok' && snap.otherWorktrees.length > 0 && (
+          <Box key="worktrees" flexDirection="column">
+            <Text>🗂 ほかの作業場所（worktree）が {snap.otherWorktrees.length} 個あります：</Text>
+            {snap.otherWorktrees.map(w => (
+              <Text key={`wt:${w.path}`} wrap="truncate-end" dimColor>
+                {'　・'}
+                {w.branch ? `ブランチ「${w.branch}」` : 'ブランチの外'}（{w.path}）
+              </Text>
+            ))}
+          </Box>
+        )}
+        {snap.status === 'ok' && snap.stashes > 0 && (
+          <Text key="stash" dimColor>
+            📦 一時保存（stash）した変更が {snap.stashes} 件あります（必要なら Claude に「一時保存している変更の中身を見せて」と頼めます）
+          </Text>
         )}
       </Box>
     )
