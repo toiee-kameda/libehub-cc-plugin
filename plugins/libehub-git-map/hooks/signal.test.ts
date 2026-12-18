@@ -99,7 +99,7 @@ test('ブランチの外でも失うものがなければ 🟡 で、既定の�
 })
 
 test('既定のブランチがほかの作業場所で使われていれば、戻る代わりにブランチを作るよう頼む', () => {
-  const s = sig({ branch: null, upstream: null, otherWorktrees: [{ path: '/repo', branch: 'main' }] })
+  const s = sig({ branch: null, upstream: null, otherWorktrees: [{ path: '/repo', branch: 'main', changes: 0 }] })
   expect(s.ask).toBe('作業用の新しいブランチを作って')
 })
 
@@ -128,7 +128,7 @@ test('worktree でリモートのブランチが消えていたら、作業場�
 
 test('ほかの作業場所で使っているブランチのプッシュ忘れは、ここでは頼まない', () => {
   const branches = [{ name: 'claude/other', upstream: null, unpushed: 1, onRemote: false }]
-  const s = sig({ branches, unpushedTotal: 1, otherWorktrees: [{ path: '/wt', branch: 'claude/other' }] })
+  const s = sig({ branches, unpushedTotal: 1, otherWorktrees: [{ path: '/wt', branch: 'claude/other', changes: 0 }] })
   expect(s.level).toBe('ok')
 })
 
@@ -165,4 +165,15 @@ test('一時保存（stash）は補足に出すだけで、信号の色は変え
   const s = sig({ stashes: 2 })
   expect(s.level).toBe('ok')
   expect(s.notes).toContain('一時保存（stash） 2 件')
+})
+
+test('ほかの作業場所の未コミットの変更は、補足で知らせるだけで、信号の色は変えない', () => {
+  const s = sig({
+    otherWorktrees: [
+      { path: '/wt1', branch: 'claude/a', changes: 3 },
+      { path: '/wt2', branch: 'claude/b', changes: 0 },
+    ],
+  })
+  expect(s.level).toBe('ok')
+  expect(s.notes).toContain('ほかの作業場所（worktree） 2 個（うち 1 個に未コミットの変更あり）')
 })

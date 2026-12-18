@@ -119,7 +119,11 @@ export function signalOf(snap: Snapshot, now = Date.now()): Signal | null {
   }
   if (snap.behind > 0) notes.push(`未取り込み（プル） ${snap.behind} 件`)
   if (snap.linkedWorktree) notes.push('作業用のコピー（worktree）で作業中')
-  if (snap.otherWorktrees.length > 0) notes.push(`ほかの作業場所（worktree） ${snap.otherWorktrees.length} 個`)
+  if (snap.otherWorktrees.length > 0) {
+    // 別の会話で作業中かもしれないので、色は変えずに補足で知らせる
+    const dirty = snap.otherWorktrees.filter(w => (w.changes ?? 0) > 0).length
+    notes.push(`ほかの作業場所（worktree） ${snap.otherWorktrees.length} 個${dirty > 0 ? `（うち ${dirty} 個に未コミットの変更あり）` : ''}`)
+  }
   if (snap.stashes > 0) notes.push(`一時保存（stash） ${snap.stashes} 件`)
 
   // --- 🔴 対処が必要 ---

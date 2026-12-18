@@ -36,7 +36,12 @@ export type BranchSync = {
 export type Operation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
 
 /** ほかの作業場所（worktree）1 つ */
-export type OtherWorktree = { path: string; branch: string | null }
+export type OtherWorktree = {
+  path: string
+  branch: string | null
+  /** 未コミットの変更の数。調べなかった・調べられなかったときは null */
+  changes: number | null
+}
 
 /** ペインが表示する Git の状態ひとまとまり */
 export type Snapshot =

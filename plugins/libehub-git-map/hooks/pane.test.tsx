@@ -44,6 +44,8 @@ type Repo = {
   linked?: boolean
   /** `git worktree list --porcelain` の出力 */
   worktrees?: string
+  /** ほかの作業場所の `git status --porcelain` の出力：パス → 出力 */
+  worktreeStatus?: Record<string, string>
   /** あるファイル：パス → 更新時刻（ミリ秒） */
   files?: Record<string, number>
 }
@@ -57,6 +59,7 @@ function fakeGit(argv: readonly string[], isRepo: boolean, log = LOG, unpushed =
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false } })
   const fail = { value: { exitCode: 128, stdout: '', stderr: 'fatal', isStdoutTruncated: false } }
   if (!isRepo) return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false } }
+  if (args[0] === '-C') return ok(repo.worktreeStatus?.[args[1]!] ?? '')
   switch (args[0]) {
     case 'rev-parse': {
       if (args[1] === '--is-inside-work-tree') return ok('true\n')
@@ -333,16 +336,19 @@ test('作業用のコピー（worktree）では、ペインで知らせ、ほか
       'claude/topic': { upstream: 'origin/claude/topic', unpushed: 0 },
     },
     remoteRefs: ['origin/main', 'origin/claude/topic'],
+    worktreeStatus: { '/repo': ' M a.txt\n?? b.txt\n' },
     worktrees: `worktree /repo\nHEAD ${'b'.repeat(40)}\nbranch refs/heads/main\n\nworktree /wt\nHEAD ${'b'.repeat(40)}\nbranch refs/heads/claude/topic\n`,
   }
   await setup($, on, true, undefined, undefined, repo)
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
   // いまいるのは main（作り物の git は常に main と答える）なので、未プッシュは「いまのブランチ」側に入る
   expect((await band.find({ type: 'Text', text: /作業用のコピー（worktree）で作業中/ }))?.text).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /うち 1 個に未コミットの変更あり/ }))?.text).toBeDefined()
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /作業用のコピー（worktree）で作業しています/ }))?.text).toBeDefined()
   expect((await pane.find({ type: 'Text', text: /ほかの作業場所（worktree）が 1 個あります/ }))?.text).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /ブランチ「main」：未コミットの変更 2 件/ }))?.text).toBeDefined()
   await pane.unmount()
 })
 

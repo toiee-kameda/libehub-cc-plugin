@@ -25,6 +25,8 @@ const TITLE = 'Git の歴史マップ'
 const MAX_COMMITS = 120
 // 未プッシュを 1 本ずつ数えるブランチの上限（多すぎると読み込みが重くなる）
 const MAX_BRANCHES = 50
+// 未コミットの変更を数える、ほかの作業場所（worktree）の上限
+const MAX_WORKTREES = 10
 // 行の右に置くリンク（「a541af1 ↗」のようなコミット ID）のぶんの幅（px）
 const LINK_WIDTH = 80
 
@@ -247,15 +249,23 @@ async function worktreesOf($: EngineInterface): Promise<{ linked: boolean; other
   const [gitDir, commonDir, top] = dirs.exitCode === 0 ? lines(dirs.stdout) : []
   const linked = !!gitDir && !!commonDir && gitDir !== commonDir
   if (list.exitCode !== 0) return { linked, others: [] }
-  const others: OtherWorktree[] = []
+  const found: Omit<OtherWorktree, 'changes'>[] = []
   for (const block of list.stdout.split(/\n\s*\n/)) {
     const rows = lines(block)
     const path = rows.find(r => r.startsWith('worktree '))?.slice('worktree '.length)
     // フォルダが消えて片付け待ちのもの、いまの作業場所は除く
     if (!path || path === top || rows.some(r => r.startsWith('prunable'))) continue
     const ref = rows.find(r => r.startsWith('branch '))?.slice('branch '.length)
-    others.push({ path, branch: ref ? ref.replace(/^refs\/heads\//, '') : null })
+    found.push({ path, branch: ref ? ref.replace(/^refs\/heads\//, '') : null })
   }
+  // それぞれの作業場所の未コミットの変更を数える（前の会話のコミット忘れに気づけるように）
+  const others = await Promise.all(
+    found.map(async (w, i): Promise<OtherWorktree> => {
+      if (i >= MAX_WORKTREES) return { ...w, changes: null }
+      const out = await git($, ['-C', w.path, 'status', '--porcelain'])
+      return { ...w, changes: out.exitCode === 0 ? lines(out.stdout).length : null }
+    }),
+  )
   return { linked, others }
 }
 
@@ -484,7 +494,8 @@ export const register: Register = on => {
             {snap.otherWorktrees.map(w => (
               <Text key={`wt:${w.path}`} wrap="truncate-end" dimColor>
                 {'　・'}
-                {w.branch ? `ブランチ「${w.branch}」` : 'ブランチの外'}（{w.path}）
+                {w.branch ? `ブランチ「${w.branch}」` : 'ブランチの外'}
+                {w.changes ? `：未コミットの変更 ${w.changes} 件` : ''}（{w.path}）
               </Text>
             ))}
           </Box>
