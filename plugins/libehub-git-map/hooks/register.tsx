@@ -380,8 +380,9 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const signal = signalOf(snap)
     const where = snap.branch ? `ブランチ「${snap.branch}」` : 'detached HEAD（ブランチの外）'
+    // 帯は長いと右端が切れるので、いちばん役に立つ頼み方の例を、見出しのすぐ後ろに置く
     const ask = signal?.ask ? [`頼み方の例：「${signal.ask}」`] : []
-    const rest = [where, ...(signal?.notes ?? []), ...ask].join(' ・ ')
+    const rest = [...ask, where, ...(signal?.notes ?? [])].join(' ・ ')
     return (
       <Box gap={1} alignItems="center" justifyContent="space-between">
         <Text wrap="truncate-end">
@@ -463,15 +464,15 @@ export const register: Register = on => {
             {signal.icon} {signal.headline}
           </Text>
         )}
-        <Text>
-          📍 いま作業している場所：
-          <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定のコミット（detached HEAD）'}</Text>
-        </Text>
         {signal?.ask && (
           <Text key="ask">
             💬 Claude への頼み方の例：<Text weight="semibold">「{signal.ask}」</Text>
           </Text>
         )}
+        <Text>
+          📍 いま作業している場所：
+          <Text weight="semibold">{snap.branch ? `ブランチ「${snap.branch}」` : '特定のコミット（detached HEAD）'}</Text>
+        </Text>
         {snap.status === 'ok' && snap.linkedWorktree && (
           <Text key="worktree">🗂 作業用のコピー（worktree）で作業しています。元のフォルダとは別の場所です</Text>
         )}
